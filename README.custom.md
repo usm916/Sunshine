@@ -1,6 +1,8 @@
 # Sunshine Custom
 
 Windowsホストを中心に、接続中の配信範囲変更、クリップボード同期、低帯域回線への対応を追加するための作業リポジトリです。
+macOSホストのテキストクリップボードも実装済みです。Windows版と同じ設定で利用でき、専用ペーストボードのOSテストを用意しています。[操作と検証範囲](docs/custom/macos-clipboard.md)を参照してください。
+
 
 本流: [LizardByte/Sunshine](https://github.com/LizardByte/Sunshine)
 

@@ -103,7 +103,7 @@ TEST(ClipboardPolicy, HostDirections) {
   const auto saved = config::input.clipboard_mode;
   config::input.clipboard_mode = "disabled";
   EXPECT_EQ(platf::clipboard_permissions(), 0);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
   config::input.clipboard_mode = "host_to_client";
   EXPECT_EQ(platf::clipboard_permissions(), SS_CLIPBOARD_HOST_TO_CLIENT);
   config::input.clipboard_mode = "client_to_host";

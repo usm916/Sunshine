@@ -7,12 +7,12 @@ macOS 26.5.1 / Apple Silicon / Xcode 26.0 / Qt 6.12.0を使用。
 既存のHomebrew Boost 1.89.0では静的リンクのICU解決が失敗したため、`BOOST_USE_STATIC=OFF` を明示した。
 Windows専用モニター切り替えテストを `_WIN32` で囲み、MacでD3Dヘッダを要求しないよう修正。
 macOSアプリの `sunshine` ターゲットは `web-ui` に依存し、再リンク不要の増分ビルドでもWeb資材をアプリへコピーする。
-本体・Web UIのビルドと、関連する107件／23スイートのネイティブテストが成功。再リンクを伴わない増分ビルドでWeb UIの更新がアプリへコピーされることも確認した。
+本体・Web UIのビルドと、クリップボードを含む143件／27スイートのネイティブテスト、Web72件／11ファイルが成功。再リンクを伴わない増分ビルドでWeb UIの更新がアプリへコピーされることも確認した。
 出力は `cmake-build-macos-release/Sunshine.app`。Homebrew依存を使う開発用ビルドで、単体配布・署名・公証は未検証。
 
 共通ライブラリには公式 `4a95eb3` までを統合した。新しい共通コミットはローカルのみで未push。
 履歴は親フォルダの `handoff-backup/moonlight-common-apple.bundle` に保存。
-今回のMac対応はビルドと共通ロジックの検証。以下の移植表にあるMacホストのクリップボード、クロップ、背景加工、モニター切り替え等は未対応／未検証のまま。
+Macホストのテキストクリップボードは実装済み。Windows版と共通の設定・方向・監視間隔・再試行を使う。設定と検証範囲は [macOSクリップボード](macos-clipboard.md) を参照。クロップ、背景加工、モニター切り替え等は別途移植・実機確認が必要。
 Windowsの過去の検証結果は、新しい共通コミットでWindowsを再検証した結果ではない。
 
 
@@ -25,7 +25,7 @@ Windowsの過去の検証結果は、新しい共通コミットでWindowsを再
 | 機能 | Windowsホストの現状 | Macで必要な作業 |
 | --- | --- | --- |
 | 通常の映像・音声・キー・マウス | Windowsで接続確認済み | Macクライアントのビルドと接続、Macホストは別途検証 |
-| テキストクリップボード | 独自v1、既定OFF、方向指定あり | Qt/SDLクライアント実装をMacで検証。Macホスト側は未実装 |
+| テキストクリップボード | 独自v1、既定OFF、方向指定あり | Macホスト実装・専用ペーストボードのOSテストに対応。配信を通した往復は未確認 |
 | クロップ・カーソル周辺の細部保持・背景粗粒化 | Windows D3D経路に実装 | Macホストの画面取得・変換経路への移植が必要。Macクライアントは処理済み映像を受け取る |
 | 低帯域のFPS・予算・音声・回復制御 | Windows/NVENCで検証、第2修正あり | 制御ポリシーとMacのVideoToolbox再設定対応を分けて確認 |
 | 端中央でのモニター切り替え | Windows用。複数画面の実機検証は未完了 | Macの画面・座標・再取得処理が必要 |
@@ -139,7 +139,7 @@ cmake --build cmake-build-macos --target sunshine test_sunshine --parallel 4
 | 対象 | ファイル |
 | --- | --- |
 | プロトコル・方向・UTF-8・上限・ライフサイクル | `third-party/moonlight-common-c/docs/custom/clipboard-v1.md`、`src/stream.cpp`、`src/input.cpp` |
-| Macホストの未実装クリップボード | `src/platform/macos/input.cpp` の `clipboard_set` / `clipboard_subscribe` / `clipboard_unsubscribe`、必要に応じObjective-C++を追加 |
+| Macホストのクリップボード | `src/platform/macos/clipboard.mm` に実装。NSPasteboardのOS連携テストあり。詳細は [macOSクリップボード](macos-clipboard.md) |
 | 低帯域ポリシーと観測 | `src/video_low_bandwidth.h`、`src/network_metrics.*`、`src/stream.cpp` |
 | 再設定の共通APIとNVENC実装 | `src/video.*`、`src/nvenc/nvenc_reconfigure.*`。Macで動的再設定が非対応なら成功扱いしない |
 | Windowsの背景・クロップ実装の参考 | `src/platform/windows/display_vram.cpp`、`src/video_cursor_focus*.h`、`src/video_viewport.h`、`src_assets/windows/assets/shaders/directx/include/cursor_focus.hlsl` |
@@ -169,4 +169,4 @@ Sunshineではブランチ変更後に `uv sync --locked`。通信部を変え�
 
 Mac側での作業開始時には、次の内容を開発担当へ渡せる。
 
-> このリポジトリのAGENTS.md、docs/custom/mac-development.mdとcompatibility.jsonを読んでください。まずMac版Moonlightをビルドし、WindowsのTANにあるSunshine Customとの通常配信・入力・音声・テキスト同期を確認してください。共通ライブラリの固定コミットとv1プロトコルを維持してください。Macホストのクリップボード、粗粒化、クロップ、動的エンコーダー再設定は未検証／未移植です。実際に行った検証と未確認事項を分けて記録してください。
+> このリポジトリのAGENTS.md、docs/custom/mac-development.mdとcompatibility.jsonを読んでください。まずMac版Moonlightをビルドし、WindowsのTANにあるSunshine Customとの通常配信・入力・音声・テキスト同期を確認してください。共通ライブラリの固定コミットとv1プロトコルを維持してください。Macホストのクリップボードは実装・OS単体テスト済みで、配信を通した往復は未確認です。粗粒化、クロップ、動的エンコーダー再設定は未検証／未移植です。実際に行った検証と未確認事項を分けて記録してください。

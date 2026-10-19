@@ -1,6 +1,6 @@
 /**
  * @file src/platform/clipboard_policy.h
- * @brief Permissions for the custom Windows text clipboard extension.
+ * @brief Permissions for the custom Windows and macOS text clipboard extension.
  */
 #pragma once
 #include "src/config.h"
@@ -13,7 +13,7 @@ namespace platf {
    * @return Protocol direction bits, or zero on unsupported hosts.
    */
   inline int clipboard_permissions() {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     const auto &mode = config::input.clipboard_mode;
     if (mode == "bidirectional") {
       return SS_CLIPBOARD_HOST_TO_CLIENT | SS_CLIPBOARD_CLIENT_TO_HOST;

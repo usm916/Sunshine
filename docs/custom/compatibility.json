@@ -37,11 +37,11 @@
   "windows_recovery_loopback_status": "passed_same_connection_coarse_enabled_then_disabled",
   "actual_wan_recovery_v2_status": "not_run",
   "low_bandwidth_input_loss_root_cause": "unconfirmed",
-  "clipboard_tests_note": "The original clipboard_tests entries are historical. This snapshot reruns 426 selected native tests and 72 Web tests; Mac clipboard and cross-device clipboard round trips remain unverified.",
+  "clipboard_tests_note": "The original clipboard_tests entries are historical Windows results. macOS host text sharing is implemented and tested on private named pasteboards, including its platform entry points. 143 selected macOS native tests and 72 Web tests passed. Cross-device streaming clipboard round trips remain unverified.",
   "common_upstream_commit": "4a95eb35b2d223419afd51a226996ff00db89bc2",
   "previous_windows_validation_common_commit": "ae67fe009386d536569fecc34ba156d581309b54",
   "windows_build_status_current_common": "not_run",
-  "macos_clipboard_roundtrip_status": "not_run",
+  "macos_clipboard_roundtrip_status": "not_run_over_stream",
   "local_changes_pushed": false,
   "validation_2026_10_20": {
     "platform": "macOS 26.5.1 arm64",
@@ -51,11 +51,20 @@
     "end_to_end": "not_run",
     "common_commit_pushed": false,
     "windows_revalidation": "not_run",
-    "selected_native_tests_passed": 107,
-    "selected_native_test_suites": 23,
+    "selected_native_tests_passed": 143,
+    "selected_native_test_suites": 27,
     "web_ui_build": "passed",
     "web_ui_bundled": true,
-    "macos_host_clipboard": "unimplemented",
-    "incremental_web_ui_bundle": "passed_without_executable_relink"
-  }
+    "macos_host_clipboard": "implemented_native_os_tested",
+    "incremental_web_ui_bundle": "passed_without_executable_relink",
+    "web_tests_passed": 72,
+    "web_test_files": 11,
+    "macos_clipboard_state_tests_passed": 13,
+    "macos_clipboard_os_tests_passed": 5,
+    "macos_clipboard_function_coverage": 100.0,
+    "macos_clipboard_line_coverage": 92.49,
+    "os_general_pasteboard_permission_prompt": "not_run"
+  },
+  "macos_clipboard_implementation": "implemented",
+  "macos_clipboard_os_roundtrip_status": "passed_private_named_pasteboard"
 }
