@@ -1,0 +1,10 @@
+{
+  "Qt-LGPL-3.0-only.txt": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/LICENSES/LGPL-3.0-only.txt",
+  "Boost-1.0.txt": "https://raw.githubusercontent.com/boostorg/boost/master/LICENSE_1_0.txt",
+  "FFmpeg-LGPL-2.1.txt": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/COPYING.LGPLv2.1",
+  "SDL.txt": "https://raw.githubusercontent.com/libsdl-org/SDL/main/LICENSE.txt",
+  "SDL-ttf.txt": "https://raw.githubusercontent.com/libsdl-org/SDL_ttf/main/LICENSE.txt",
+  "libplacebo.txt": "https://raw.githubusercontent.com/haasn/libplacebo/master/LICENSE",
+  "MoltenVK.txt": "https://raw.githubusercontent.com/KhronosGroup/MoltenVK/main/LICENSE",
+  "discord-rpc.txt": "https://raw.githubusercontent.com/discord/discord-rpc/master/LICENSE"
+}

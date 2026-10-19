@@ -8,7 +8,9 @@ macOS 26.5.1 / Apple Silicon / Xcode 26.0 / Qt 6.12.0を使用。
 Windows専用モニター切り替えテストを `_WIN32` で囲み、MacでD3Dヘッダを要求しないよう修正。
 macOSアプリの `sunshine` ターゲットは `web-ui` に依存し、再リンク不要の増分ビルドでもWeb資材をアプリへコピーする。
 本体・Web UIのビルドと、クリップボードを含む143件／27スイートのネイティブテスト、Web72件／11ファイルが成功。再リンクを伴わない増分ビルドでWeb UIの更新がアプリへコピーされることも確認した。
-出力は `cmake-build-macos-release/Sunshine.app`。Homebrew依存を使う開発用ビルドで、単体配布・署名・公証は未検証。
+出力は `cmake-build-macos-release/Sunshine.app`。これはHomebrew依存を使う開発用ビルド。
+別途、Apple Silicon・macOS 26以降向けの依存同梱・Developer ID署名済みDMGを作成した。
+配布手順・検証結果は [別Macへのインストール](macos-distribution.md) を参照。Apple公証と別Macでの実配信は未確認。
 
 共通ライブラリには公式 `4a95eb3` までを統合した。新しい共通コミットはローカルのみで未push。
 履歴は親フォルダの `handoff-backup/moonlight-common-apple.bundle` に保存。
