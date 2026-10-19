@@ -1,10 +1,26 @@
 # Mac開発とPC間共有の引き継ぎ
 
-更新日：2026-10-19 JST。共有元は **usm916アカウントのフォーク**。通常の開発は `custom/main` から始める。GitHubの既定ブランチが `master` のままでも、下記は明示して `custom/main` を取得する。
+## このMacでのビルド対応（2026-10-20）
+
+`./scripts/build-macos.sh` で本体、Web UI、ネイティブテストをビルドする。
+macOS 26.5.1 / Apple Silicon / Xcode 26.0 / Qt 6.12.0を使用。
+既存のHomebrew Boost 1.89.0では静的リンクのICU解決が失敗したため、`BOOST_USE_STATIC=OFF` を明示した。
+Windows専用モニター切り替えテストを `_WIN32` で囲み、MacでD3Dヘッダを要求しないよう修正。
+macOSアプリの `sunshine` ターゲットは `web-ui` に依存し、再リンク不要の増分ビルドでもWeb資材をアプリへコピーする。
+本体・Web UIのビルドと、関連する107件／23スイートのネイティブテストが成功。再リンクを伴わない増分ビルドでWeb UIの更新がアプリへコピーされることも確認した。
+出力は `cmake-build-macos-release/Sunshine.app`。Homebrew依存を使う開発用ビルドで、単体配布・署名・公証は未検証。
+
+共通ライブラリには公式 `4a95eb3` までを統合した。新しい共通コミットはローカルのみで未push。
+履歴は親フォルダの `handoff-backup/moonlight-common-apple.bundle` に保存。
+今回のMac対応はビルドと共通ロジックの検証。以下の移植表にあるMacホストのクリップボード、クロップ、背景加工、モニター切り替え等は未対応／未検証のまま。
+Windowsの過去の検証結果は、新しい共通コミットでWindowsを再検証した結果ではない。
+
+
+更新日：2026-10-20 JST。共有元は **usm916アカウントのフォーク**。通常の開発は `custom/main` から始める。GitHubの既定ブランチが `master` のままでも、下記は明示して `custom/main` を取得する。
 
 ## 最初の目標と現在の対応
 
-最初は **Mac版Moonlight → TANのWindows版Sunshine Custom** を確認する。次にMac版Sunshineをビルドし、OS固有の実装を移植する。Mac上でのビルド・配信・クリップボード往復は、この引き継ぎ時点では未確認。
+最初は **Mac版Moonlight → TANのWindows版Sunshine Custom** を確認する。次にMac版Sunshineをビルドし、OS固有の実装を移植する。Macのビルド状況は上記の2026-10-20記録を参照。配信・クリップボード往復は未確認。
 
 | 機能 | Windowsホストの現状 | Macで必要な作業 |
 | --- | --- | --- |
@@ -30,7 +46,7 @@ git clone --branch custom/main --recurse-submodules https://github.com/usm916/mo
 
 ## 組み合わせの確認
 
-[compatibility.json](compatibility.json) の `client_commit` は、このホストの引き継ぎ時点のクライアントを指定する。共通ライブラリは両側とも `ae67fe009386d536569fecc34ba156d581309b54`。`.gitmodules` にブランチ指定があっても、通常の `submodule update` は親リポジトリが記録したコミットを取得する。`--remote` で勝手に最新版へ進めない。
+[compatibility.json](compatibility.json) の `client_commit` は、このホストの引き継ぎ時点のクライアントを指定する。共通ライブラリは両側とも `b3d72dc642ad23eaaaaf263ca0bf1aed4b4dbc1b`。`.gitmodules` にブランチ指定があっても、通常の `submodule update` は親リポジトリが記録したコミットを取得する。`--remote` で勝手に最新版へ進めない。
 
 次は上の2フォルダーがある親ディレクトリで実行する。通常配信やクリップボード往復の成功を判定するものではない。
 
@@ -105,13 +121,13 @@ make -j4
 
 ## Mac版Sunshineを始める
 
-以下は現在のCMake構成に合わせた開始手順で、Macで成功を確認した手順ではない。画面取得・エンコーダー・OS入力・権限の順に不具合を切り分ける。
+通常は上記の `scripts/build-macos.sh` を使う。以下は個別設定の参考手順。画面取得・エンコーダー・OS入力・権限の順に不具合を切り分ける。
 
 ```sh
 brew install boost cmake ninja node openssl@3 opus miniupnpc pkg-config qt doxygen graphviz uv
 cd "$HOME/Developer/moonlight-custom/sunshineCustom"
 uv sync --locked
-cmake -S . -B cmake-build-macos -G Ninja   -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON   -DSUNSHINE_LLVM_COVERAGE=ON -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
+cmake -S . -B cmake-build-macos -G Ninja   -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON -DBUILD_DOCS=OFF -DBOOST_USE_STATIC=OFF   -DSUNSHINE_LLVM_COVERAGE=ON -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
 cmake --build cmake-build-macos --target sunshine test_sunshine --parallel 4
 ./cmake-build-macos/tests/test_sunshine --gtest_filter='LowBandwidth*:VideoLowBandwidth*:CursorFocus*'
 ```

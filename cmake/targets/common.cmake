@@ -95,6 +95,17 @@ add_custom_target(web-ui ALL
         COMMAND "${CMAKE_COMMAND}" -E env "${NPM_PATH}" "SUNSHINE_BUILD_HOMEBREW=${NPM_BUILD_HOMEBREW}" "SUNSHINE_SOURCE_ASSETS_DIR=${NPM_SOURCE_ASSETS_DIR}" "SUNSHINE_ASSETS_DIR=${NPM_ASSETS_DIR}" ${NPM_COMMAND} "${NPM}" run build  # cmake-lint: disable=C0301
         VERBATIM)
 
+# A directly built macOS app needs its Web UI too, including incremental
+# builds where the executable does not relink and its POST_BUILD does not run.
+if(APPLE AND NOT SUNSHINE_BUILD_HOMEBREW)
+    add_dependencies(sunshine web-ui)
+    add_custom_command(TARGET web-ui POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_directory
+                    "${CMAKE_BINARY_DIR}/assets"
+                    "$<TARGET_FILE_DIR:sunshine>/../Resources/assets"
+            VERBATIM)
+endif()
+
 # docs
 if(BUILD_DOCS)
     include(third-party/dockle/cmake/Dockle.cmake)

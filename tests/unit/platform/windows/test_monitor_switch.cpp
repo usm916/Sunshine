@@ -4,9 +4,10 @@
  */
 #include "../../../tests_common.h"
 
-#include <src/platform/windows/display.h>
-#include <src/platform/windows/monitor_switch.h>
-#include <wrl/client.h>
+#ifdef _WIN32
+  #include <src/platform/windows/display.h>
+  #include <src/platform/windows/monitor_switch.h>
+  #include <wrl/client.h>
 using namespace std::chrono_literals;
 using namespace platf::dxgi;
 
@@ -124,3 +125,5 @@ TEST(WindowsMonitorSwitch, CompatibilityKeyUsesRealWarpAdapterAndRejectsMissingD
   EXPECT_TRUE(hdr->hdr);
   EXPECT_FALSE(::video::monitor_switch::compatible(sdr, hdr));
 }
+
+#endif  // _WIN32
