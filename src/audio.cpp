@@ -3,6 +3,7 @@
  * @brief Definitions for audio capture and encoding.
  */
 // standard includes
+#include <array>
 #include <thread>
 
 // lib includes
@@ -48,7 +49,7 @@ namespace audio {
   /**
    * @brief Opus stream layouts and bitrates advertised to clients.
    */
-  opus_stream_config_t stream_configs[MAX_STREAM_CONFIG] {
+  const std::array<opus_stream_config_t, MAX_STREAM_CONFIG> stream_configs {{
     {
       SAMPLE_RATE,
       2,
@@ -97,7 +98,7 @@ namespace audio {
       platf::speaker::map_surround71.data(),
       2048000,
     },
-  };
+  }};
 
   /**
    * @brief Encode captured PCM samples into Opus packets on the audio worker thread.
@@ -107,7 +108,7 @@ namespace audio {
    * @param channel_data Platform-specific audio capture context passed to packet metadata.
    * @param packets Encoded output queue, isolated by tests or shared by production sessions.
    */
-  void encodeThread(sample_queue_t samples, config_t config, void *channel_data, std::shared_ptr<safe::queue_t<packet_t>> packets) {
+  void encodeThread(sample_queue_t samples, config_t config, stream::session_t *channel_data, std::shared_ptr<safe::queue_t<packet_t>> packets) {
     auto stream = stream_configs[map_stream(config.channels, config.flags[config_t::HIGH_QUALITY])];
     if (config.flags[config_t::CUSTOM_SURROUND_PARAMS]) {
       apply_surround_params(stream, config.customStreamParams);
@@ -175,7 +176,7 @@ namespace audio {
   /**
    * @brief Run the capture loop for this backend.
    */
-  void capture(safe::mail_t mail, config_t config, void *channel_data) {
+  void capture(safe::mail_t mail, config_t config, stream::session_t *channel_data) {
     auto shutdown_event = mail->event<bool>(mail::shutdown);
     if (!config::audio.stream || !config.enabled) {
       shutdown_event->view();
@@ -263,7 +264,7 @@ namespace audio {
     auto samples = std::make_shared<sample_queue_t::element_type>(30);
     std::jthread thread {encodeThread, samples, config, channel_data, mail::man->queue<packet_t>(mail::audio_packets)};
 
-    auto fg = util::fail_guard([&]() {
+    auto fg = util::fail_guard([&samples, &thread, &shutdown_event]() {
       samples->stop();
       thread.join();
 
@@ -397,6 +398,6 @@ namespace audio {
     stream.channelCount = params.channelCount;
     stream.streams = params.streams;
     stream.coupledStreams = params.coupledStreams;
-    stream.mapping = params.mapping;
+    stream.mapping = params.mapping.data();
   }
 }  // namespace audio

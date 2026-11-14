@@ -2,6 +2,14 @@
  * @file src/platform/linux/portalgrab.cpp
  * @brief Definitions for XDG portal grab.
  */
+// standard includes
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+
+// lib includes
+#include <lizardbyte/common/env.h>
+
 // local includes
 #include "pipewire.cpp"
 #include "src/globals.h"
@@ -116,12 +124,57 @@ namespace portal {
       }
     }
 
+    /**
+     * @brief Get file path of the XDG Portal restore token.
+     *
+     * The token filename is suffixed with the XDG session desktop when set in the environment.
+     *
+     * @param directory Directory containing saved tokens; defaults to the application data directory.
+     * @param desktop Session desktop; defaults to the XDG_SESSION_DESKTOP environment variable.
+     * @return File path.
+     */
+    static std::filesystem::path get_file_path(
+      const std::filesystem::path &directory = platf::appdata(),
+      const std::string &desktop = lizardbyte::common::get_env("XDG_SESSION_DESKTOP")
+    ) {
+      const std::filesystem::path legacy_path = directory / "portal_token";
+
+      std::string suffix(desktop);
+      boost::algorithm::to_lower(suffix);
+
+      // Restrict the suffix to prevent path traversal and other invalid filename characters.
+      if (const bool is_safe = !suffix.empty() && std::all_of(suffix.begin(), suffix.end(), [](unsigned char c) {
+            return std::isalnum(c) || c == '_' || c == '-';
+          });
+          !is_safe) {
+        BOOST_LOG(warning) << "[portalgrab] XDG session desktop type cannot be determined. Using .unknown suffix for Portal restore token."sv;
+        suffix = "unknown";
+      }
+
+      const std::filesystem::path suffixed_path = directory / ("portal_token." + suffix);
+
+      // One-time migration of legacy portal_token.
+      std::error_code ec;
+      if (!std::filesystem::exists(suffixed_path, ec) && !ec) {
+        const bool legacy_exists = std::filesystem::exists(legacy_path, ec);
+
+        if (!ec && legacy_exists) {
+          // Attempt one-time adoption of a pre-upgrade token. Best-effort guess that it belongs
+          // to this session type; if wrong, we're no worse off than not migrating.
+          std::filesystem::rename(legacy_path, suffixed_path, ec);
+          if (ec) {
+            BOOST_LOG(error) << "[portalgrab] Portal restore token migration failed: "sv << ec.message();
+          } else {
+            BOOST_LOG(info) << "[portalgrab] Portal restore token migrated to portal_token."sv << suffix;
+          }
+        }
+      }
+
+      return suffixed_path;
+    }
+
   private:
     static inline const std::unique_ptr<std::string> token_ = std::make_unique<std::string>();
-
-    static std::string get_file_path() {
-      return platf::appdata().string() + "/portal_token";
-    }
   };
 
   /**
@@ -189,7 +242,35 @@ namespace portal {
     guint subscription_id;  ///< Subscription ID.
     std::string request_path;  ///< For Request.Close() on cancellation.
     GDBusConnection *conn;  ///< Borrowed — owned by the calling dbus_t/portal_t.
+
+    dbus_response_t() = default;
+    dbus_response_t(const dbus_response_t &) = delete;
+    dbus_response_t &operator=(const dbus_response_t &) = delete;
+
+    /**
+     * @brief Stop listening if the request is abandoned before its response is awaited.
+     */
+    ~dbus_response_t() {
+      if (subscription_id != 0) {
+        g_dbus_connection_signal_unsubscribe(conn, subscription_id);
+      }
+    }
   };
+
+  /**
+   * @brief Get path of the XDG Portal restore token.
+   *
+   * @return Path of token that may include the session desktop as a suffix (e.g. .gnome, .kde).
+   */
+  std::filesystem::path get_saved_token_path() {
+    return restore_token_t::get_file_path();
+  }
+
+#ifdef SUNSHINE_TESTS
+  std::filesystem::path get_saved_token_path_for_testing(const std::filesystem::path &directory, const std::string &desktop) {
+    return restore_token_t::get_file_path(directory, desktop);
+  }
+#endif
 
   /**
    * @brief PipeWire stream node and negotiated capture size.
@@ -470,7 +551,7 @@ namespace portal {
 
       dbus_response_t response {};
       g_autofree gchar *request_token = nullptr;
-      create_request_path(conn, nullptr, &request_token);
+      dbus_response_prepare(&response, loop, conn, &request_token);
 
       GVariantBuilder builder;
       g_variant_builder_init(&builder, G_VARIANT_TYPE("(a{sv})"));
@@ -487,9 +568,7 @@ namespace portal {
         return -1;
       }
 
-      const gchar *request_path = nullptr;
-      g_variant_get(reply, "(o)", &request_path);
-      dbus_response_init(&response, loop, conn, request_path);
+      dbus_response_follow_handle(&response, reply);
 
       g_autoptr(GVariant) create_response = dbus_response_wait(&response, dbus_timeout);
 
@@ -531,7 +610,7 @@ namespace portal {
     int select_remote_desktop_devices(GMainLoop *loop, const gchar *session_path) {
       dbus_response_t response {};
       g_autofree gchar *request_token = nullptr;
-      create_request_path(conn, nullptr, &request_token);
+      dbus_response_prepare(&response, loop, conn, &request_token);
 
       GVariantBuilder builder;
       g_variant_builder_init(&builder, G_VARIANT_TYPE("(oa{sv})"));
@@ -553,9 +632,7 @@ namespace portal {
         return -1;
       }
 
-      const gchar *request_path = nullptr;
-      g_variant_get(reply, "(o)", &request_path);
-      dbus_response_init(&response, loop, conn, request_path);
+      dbus_response_follow_handle(&response, reply);
 
       g_autoptr(GVariant) devices_response = dbus_response_wait(&response, dbus_timeout);
 
@@ -579,7 +656,7 @@ namespace portal {
     int select_screencast_sources(GMainLoop *loop, const gchar *session_path, bool persist) {
       dbus_response_t response {};
       g_autofree gchar *request_token = nullptr;
-      create_request_path(conn, nullptr, &request_token);
+      dbus_response_prepare(&response, loop, conn, &request_token);
 
       GVariantBuilder builder;
       g_variant_builder_init(&builder, G_VARIANT_TYPE("(oa{sv})"));
@@ -604,9 +681,7 @@ namespace portal {
         return -1;
       }
 
-      const gchar *request_path = nullptr;
-      g_variant_get(reply, "(o)", &request_path);
-      dbus_response_init(&response, loop, conn, request_path);
+      dbus_response_follow_handle(&response, reply);
 
       g_autoptr(GVariant) sources_response = dbus_response_wait(&response, dbus_timeout);
 
@@ -633,7 +708,7 @@ namespace portal {
 
       dbus_response_t response {};
       g_autofree gchar *request_token = nullptr;
-      create_request_path(conn, nullptr, &request_token);
+      dbus_response_prepare(&response, loop, conn, &request_token);
 
       GVariantBuilder builder;
       g_variant_builder_init(&builder, G_VARIANT_TYPE("(osa{sv})"));
@@ -650,9 +725,7 @@ namespace portal {
         return -1;
       }
 
-      const gchar *request_path = nullptr;
-      g_variant_get(reply, "(o)", &request_path);
-      dbus_response_init(&response, loop, conn, request_path);
+      dbus_response_follow_handle(&response, reply);
 
       g_autoptr(GVariant) start_response = dbus_response_wait(&response, (allow_start_timeout ? dbus_timeout : 0));
 
@@ -849,6 +922,42 @@ namespace portal {
     }
 
     /**
+     * @brief Subscribe to the Response signal of a portal request before making the request.
+     *
+     * The portal can emit Response within a millisecond of replying to the method call, so subscribing only after the
+     * reply may miss it and wait forever. The request path is predictable from handle_token, as documented for
+     * org.freedesktop.portal.Request.
+     *
+     * @param response DBus response to subscribe.
+     * @param loop GLib main loop that will wait for the response.
+     * @param conn DBus connection used for the request.
+     * @param out_token Receives the handle_token to pass in the request options.
+     */
+    static void dbus_response_prepare(dbus_response_t *response, GMainLoop *loop, GDBusConnection *conn, gchar **out_token) {
+      g_autofree gchar *request_path = nullptr;
+      create_request_path(conn, &request_path, out_token);
+      dbus_response_init(response, loop, conn, request_path);
+    }
+
+    /**
+     * @brief Move the subscription to the request handle returned by the portal if it differs from the predicted one.
+     *
+     * xdg-desktop-portal versions before 0.9 do not derive the handle from handle_token. On those versions a Response
+     * sent before this re-subscription is still missed, as it was before handle_token was used.
+     *
+     * @param response DBus response subscribed by dbus_response_prepare().
+     * @param reply Reply of the portal method call that created the request.
+     */
+    static void dbus_response_follow_handle(dbus_response_t *response, GVariant *reply) {
+      const gchar *request_path = nullptr;
+      g_variant_get(reply, "(&o)", &request_path);
+      if (response->request_path != request_path) {
+        g_dbus_connection_signal_unsubscribe(response->conn, response->subscription_id);
+        dbus_response_init(response, response->loop, response->conn, request_path);
+      }
+    }
+
+    /**
      * @brief Data for loop and shutdown_event mail used by check_shutdown_cb().
      */
     struct loop_context_t {
@@ -974,6 +1083,7 @@ namespace portal {
       out_pipewire_node = stream.pipewire_node;
       out_pipewire_object_serial = stream.pipewire_object_serial;
       // Set/update basic stream parameters on display_t
+      this->output_name = stream.monitor_name;
       this->offset_x = stream.pos_x;
       this->offset_y = stream.pos_y;
       this->width = stream.width;
@@ -995,7 +1105,7 @@ namespace portal {
       if (dbus.is_session_closed()) {
         BOOST_LOG(warning) << "[portalgrab] PipeWire stream stopped by closed portal session."sv;
         pipewire.frame_cv().notify_all();
-        out_status = platf::capture_e::error;
+        out_status = platf::capture_e::capture_error;
         return true;  // Stop capture with error (due to out_status)
       }
       // Disable maxframerate negotiation if the stream died without having ever started (e.g. GNOME mutter does not support it)
@@ -1013,7 +1123,7 @@ namespace portal {
     dbus_t dbus;  ///< DBus connection used for portal screencast requests.
 
     // Class variable to store runtime state of maxFramerate negotiation
-    static inline std::atomic<bool> negotiate_maxframerate {true};  ///< Whether portal negotiation should request the maximum frame rate.
+    static inline std::atomic negotiate_maxframerate {true};  ///< Whether portal negotiation should request the maximum frame rate.
   };
 }  // namespace portal
 

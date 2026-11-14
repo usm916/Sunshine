@@ -9,11 +9,16 @@
 #include "thread_safe.h"
 #include "utility.h"
 
+#include <array>
 #include <atomic>
 #include <bitset>
 #include <cstdint>
 #include <memory>
 #include <vector>
+
+namespace stream {
+  struct session_t;
+}
 
 namespace audio {
   /**
@@ -66,10 +71,13 @@ namespace audio {
     int channelCount;  ///< Number of audio channels in the Opus layout.
     int streams;  ///< Number of Opus streams in the custom layout.
     int coupledStreams;  ///< Number of stereo-coupled Opus streams.
-    std::uint8_t mapping[8];  ///< Channel mapping table for up to eight speakers.
+    std::array<std::uint8_t, 8> mapping;  ///< Channel mapping table for up to eight speakers.
   };
 
-  extern opus_stream_config_t stream_configs[MAX_STREAM_CONFIG];
+  /**
+   * @brief Opus layouts and bitrates advertised for each supported stream mode.
+   */
+  extern const std::array<opus_stream_config_t, MAX_STREAM_CONFIG> stream_configs;
 
   /**
    * @brief Audio capture and encoder settings for a stream.
@@ -152,10 +160,10 @@ namespace audio {
   using buffer_t = util::buffer_t<std::uint8_t>;
 
   /**
-   * @brief Encoded audio packet paired with platform channel metadata.
+   * @brief Encoded audio packet paired with its owning stream session.
    */
   struct packet_t {
-    void *first;  ///< Session pointer used by the global sender.
+    stream::session_t *first;  ///< Session pointer used by the global sender.
     buffer_t second;  ///< Encoded Opus payload.
     std::uint64_t generation = 1;  ///< Capture generation used to reject stale queued audio.
   };
@@ -189,9 +197,9 @@ namespace audio {
    *
    * @param mail Mailbox used to publish encoded audio packets.
    * @param config Audio capture and encoder settings.
-   * @param channel_data Platform-specific capture channel pointer.
+   * @param channel_data Stream session that receives the encoded packets.
    */
-  void capture(safe::mail_t mail, config_t config, void *channel_data);
+  void capture(safe::mail_t mail, config_t config, stream::session_t *channel_data);
 
   /**
    * @brief Get the reference to the audio context.

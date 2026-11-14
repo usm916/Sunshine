@@ -31,6 +31,11 @@ For absolute-positioning problems, set **Configuration > Advanced > Log Level** 
 Sunshine forwards libvirtualhid diagnostics with a `[libvirtualhid]` prefix, including the streamed display viewport and
 full desktop bounds used for mouse coordinate mapping.
 
+For native touch or pen input on KDE Wayland, Sunshine maps its virtual devices to the streamed display.
+Use Plasma 6.5.1 or later, which fixes changing a device's assigned output. Display layouts with monitors
+left of or above the desktop origin are supported. Other Wayland compositors retain their device mapping
+settings; assign Sunshine's virtual touchscreen and pen tablet through the compositor's input configuration.
+
 ### Web UI Access
 Can't access the web UI?
 
@@ -194,8 +199,8 @@ open **Troubleshooting**, and select **Reset XDG Portal Capture**. Sunshine dele
 Approve the Remote Desktop prompt again and select the display to capture when it appears.
 
 > [!TIP]
-> If Sunshine uses a custom configuration directory, you may need to delete the `portal_token` file from the custom
-> directory and restart Sunshine manually in lieu of the Web UI.
+> If Sunshine uses a custom configuration directory, you may need to delete the `portal_token` file (which may
+> include a suffix such as .kde or .gnome) from the custom directory and restart Sunshine manually in lieu of the Web UI.
 
 Users of the KDE Plasma desktop can bypass manual permission setup either by switching to `kwin` capture or setting
 the following configuration to enable permanent capture authorization for Sunshine via Portal capture:
