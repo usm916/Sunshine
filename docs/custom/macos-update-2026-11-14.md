@@ -39,3 +39,27 @@ hardware test passed for all three codecs (96 frames total). Web: 230 tests /
 passed. Cross-device
 Windows/iOS playback and clipboard round trips require a connected client and are
 not inferred from unit tests or a successful host startup.
+
+## Installed application
+
+Installed `/Applications/Sunshine Custom.app`, version `2026.1114.1`, built from
+`d44b5fe930002cfb95f413f9b2a214e385d408b3`. Signed with the existing Developer ID.
+The dependency audit found 72 Mach-O files, 162 embedded references and no external
+non-system dependencies. Signature verification and `--help` passed.
+
+The existing user LaunchAgent was restarted. Startup reported `h264_vt` and
+`hevc_vt`, including successful 10-bit probing; the Web UI returned its normal
+unauthenticated HTTP 401. `sunshine.conf` was byte-for-byte unchanged and still
+contains `clipboard_mode = bidirectional`. Configuration, pairing data and the
+previous application were backed up privately under the user's SunshineCustom
+application-support directory (`backup-update-20261114`). No settings or keys are
+included in this repository.
+
+The log warns that the optional Virtual HID Broker version is unknown; the existing
+configuration disables controllers and the CoreGraphics keyboard/mouse backend
+initializes. A gamepad driver installation was not performed. Cross-device video,
+input and clipboard remain to be verified with the user's Moonlight client.
+
+A signed standalone application is retained at
+`mac-distribution/20261114-arm64/Sunshine Custom.app` in the parent workspace.
+It has not been Apple-notarized; the older two-application DMG is unchanged.
