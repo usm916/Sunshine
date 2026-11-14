@@ -74,7 +74,7 @@ namespace {
   struct EncodeDeviceInitializationTest: testing::TestWithParam<initializer_t> {};
 }  // namespace
 
-static_assert(std::is_same_v<audio::packet_t::first_type, stream::session_t *>);
+static_assert(std::is_same_v<decltype(audio::packet_t::first), stream::session_t *>);
 static_assert(std::is_same_v<decltype(video::packet_raw_t::channel_data), stream::session_t *>);
 
 TEST(EncodeDeviceStateTest, SoftwareDeviceDoesNotAdvertiseHardwareResources) {

@@ -19,7 +19,10 @@
   #import <VideoToolbox/VideoToolbox.h>
 
   // local includes
+  #include <src/platform/macos/av_img_t.h>
+  #include <src/platform/macos/display_helpers.h>
   #include <src/platform/macos/vt_encoder.h>
+  #include <src/video.h>
 
 namespace {
   /**
@@ -341,6 +344,66 @@ TEST(VTEncoder, RejectsEmptyDataBufferWithoutChangingOutput) {
  */
 TEST(VTEncoder, MaximumDimensionsDoNotOverflowFrameRateLimit) {
   EXPECT_EQ(platf::vt::expected_frame_rate(kCMVideoCodecType_H264, std::numeric_limits<int>::max(), std::numeric_limits<int>::max(), 120), 1);
+}
+
+/**
+ * @brief Opt-in hardware regression for ordered packets, requested IDRs and recycled capture images.
+ * @details Run explicitly with --gtest_also_run_disabled_tests on a Mac with hardware encoding.
+ */
+TEST(VTEncoderHardware, DISABLED_EncodesH264HevcAndMain10AfterCaptureImageRecycling) {
+  for (const auto variant : {0, 1, 2}) {
+    SCOPED_TRACE(variant);
+    const bool ten_bit = variant == 2;
+    int pixel_format = 0;
+    int capture_width = 0;
+    int capture_height = 0;
+    auto device = platf::vt::make_encode_device(ten_bit ? platf::pix_fmt_e::p010 : platf::pix_fmt_e::nv12, [&](int w, int h) {
+      capture_width = w;
+      capture_height = h;
+    },
+                                                [&](int format) {
+                                                  pixel_format = format;
+                                                });
+    ASSERT_NE(device, nullptr);
+    video::config_t config {};
+    config.width = config.height = 128;
+    config.framerate = 60;
+    config.bitrate = 1000;
+    config.videoFormat = variant == 0 ? 0 : 1;
+    const video::sunshine_colorspace_t colorspace {video::colorspace_e::rec709, false, ten_bit ? 10u : 8u};
+    ASSERT_TRUE(device->init_encoder(config, colorspace));
+    EXPECT_EQ(capture_width, 128);
+    EXPECT_EQ(capture_height, 128);
+    CVPixelBufferRef raw_pixels = nullptr;
+    ASSERT_EQ(CVPixelBufferCreate(kCFAllocatorDefault, 128, 128, pixel_format, nullptr, &raw_pixels), noErr);
+    cf_ptr<CVPixelBufferRef> pixels {raw_pixels};
+    platf::display_helpers::fill_black(pixels.get());
+    CMVideoFormatDescriptionRef raw_format = nullptr;
+    ASSERT_EQ(CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, pixels.get(), &raw_format), noErr);
+    cf_ptr<CMVideoFormatDescriptionRef> format {raw_format};
+    CMSampleBufferRef raw_sample = nullptr;
+    const CMSampleTimingInfo timing {CMTimeMake(1, 60), kCMTimeZero, kCMTimeInvalid};
+    ASSERT_EQ(CMSampleBufferCreateReadyWithImageBuffer(kCFAllocatorDefault, pixels.get(), format.get(), &timing, &raw_sample), noErr);
+    cf_ptr<CMSampleBufferRef> sample {raw_sample};
+    platf::av_img_t img;
+    img.sample_buffer = std::make_shared<platf::av_sample_buf_t>(sample.get());
+    img.pixel_buffer = std::make_shared<platf::av_pixel_buf_t>(sample.get());
+    ASSERT_EQ(device->convert(img), 0);
+    img.pixel_buffer.reset();
+    img.sample_buffer.reset();
+    sample.reset();
+    pixels.reset();
+    for (uint64_t frame = 1; frame <= 32; ++frame) {
+      const bool idr = frame == 1 || frame == 17;
+      const auto packet = device->encode_frame(frame, idr);
+      ASSERT_GT(packet.data.size(), 4u);
+      EXPECT_EQ(packet.frame_index, frame);
+      if (idr) {
+        EXPECT_TRUE(packet.idr);
+        EXPECT_EQ(variant == 0 ? (packet.data[4] & 0x1f) : ((packet.data[4] >> 1) & 0x3f), variant == 0 ? 7 : 32);
+      }
+    }
+  }
 }
 
 #endif

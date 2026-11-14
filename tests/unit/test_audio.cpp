@@ -12,7 +12,7 @@
 #include <src/stream.h>
 
 namespace audio {
-  void encodeThread(std::shared_ptr<safe::queue_t<std::vector<float>>> samples, config_t config, stream::session_t *channel_data);
+  void encodeThread(std::shared_ptr<safe::queue_t<sample_t>> samples, config_t config, stream::session_t *channel_data, std::shared_ptr<safe::queue_t<packet_t>> packets);
 }
 
 using namespace audio;
@@ -40,15 +40,15 @@ TEST(AudioPacketSessionTest, EncoderPreservesTheReceivingSession) {
   auto session = stream::session::alloc(stream_config, launch_session);
   ASSERT_NE(session.get(), nullptr);
   config_t config {.packetDuration = 5, .channels = 2, .mask = 0x3};
-  auto samples = std::make_shared<safe::queue_t<std::vector<float>>>();
-  auto packets = mail::man->queue<packet_t>(mail::audio_packets);
-  std::jthread worker([&samples, &config, &session] {
-    audio::encodeThread(samples, config, session.get());
+  auto samples = std::make_shared<safe::queue_t<sample_t>>();
+  auto packets = std::make_shared<safe::queue_t<packet_t>>();
+  std::jthread worker([&samples, &config, &session, &packets] {
+    audio::encodeThread(samples, config, session.get(), packets);
   });
   auto stop_worker = util::fail_guard([&samples] {
     samples->stop();
   });
-  ASSERT_TRUE(samples->raise(std::vector<float>(480, 0.0F)));
+  ASSERT_TRUE(samples->raise(sample_t {std::vector<float>(480, 0.0F), 1}));
   auto packet = packets->pop(2s);
   ASSERT_TRUE(packet);
   EXPECT_EQ(packet->first, session.get());

@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "phase": "implementation",
-  "host_upstream_base": "bd0cdfd2eb7d638dfa6014ba4e90bfc88fc52371",
+  "host_upstream_base": "657f9b68bf0b2d34adf585b620775d19bb40d8a4",
   "client_repository": "https://github.com/usm916/moonlight-qt.git",
   "client_commit": "031abcc57d836d71a25505af0aeb1b890be56616",
   "common_repository": "https://github.com/usm916/moonlight-common-c.git",
-  "common_commit": "b3d72dc642ad23eaaaaf263ca0bf1aed4b4dbc1b",
+  "common_commit": "15a7373a75e29e1a5dd970b01b9d892466eaedcb",
   "common_code_base": "f900dd4767759c7b9d0e93bcea666b55c69ea62f",
   "clipboard_status": "experimental_implemented",
   "native_build_status": "passed_windows_x64_release",
@@ -28,7 +28,7 @@
   },
   "client_branch": "custom/main",
   "development_guide": "docs/custom/mac-development.md",
-  "last_reviewed": "2026-10-20",
+  "last_reviewed": "2026-11-14",
   "native_tests_passed": 426,
   "web_tests_passed": 72,
   "macos_build_status": "passed_arm64_release",
@@ -38,7 +38,7 @@
   "actual_wan_recovery_v2_status": "not_run",
   "low_bandwidth_input_loss_root_cause": "unconfirmed",
   "clipboard_tests_note": "The original clipboard_tests entries are historical Windows results. macOS host text sharing is implemented and tested on private named pasteboards, including its platform entry points. 143 selected macOS native tests and 72 Web tests passed. Cross-device streaming clipboard round trips remain unverified.",
-  "common_upstream_commit": "4a95eb35b2d223419afd51a226996ff00db89bc2",
+  "common_upstream_commit": "94c65fd364d17b223f00a8763c9a5d94a66cb8dd",
   "previous_windows_validation_common_commit": "ae67fe009386d536569fecc34ba156d581309b54",
   "windows_build_status_current_common": "not_run",
   "macos_clipboard_roundtrip_status": "not_run_over_stream",
@@ -66,5 +66,29 @@
     "os_general_pasteboard_permission_prompt": "not_run"
   },
   "macos_clipboard_implementation": "implemented",
-  "macos_clipboard_os_roundtrip_status": "passed_private_named_pasteboard"
+  "macos_clipboard_os_roundtrip_status": "passed_private_named_pasteboard",
+  "client_common_commit": "b3d72dc642ad23eaaaaf263ca0bf1aed4b4dbc1b",
+  "validation_2026_11_14": {
+    "native_regressions_passed": 253,
+    "native_suites": 40,
+    "web_tests_passed": 230,
+    "web_test_files": 16,
+    "hardware_test_passed": 1,
+    "hardware_frames_per_codec": 32,
+    "hardware_codecs": [
+      "H264",
+      "HEVC",
+      "HEVC_Main10"
+    ],
+    "common_library_build": "passed",
+    "clipboard_protocol": "passed",
+    "cross_device_streaming": "not_run",
+    "windows_revalidation": "not_run",
+    "upstream_prs": [
+      6086,
+      5511,
+      6090,
+      5690
+    ]
+  }
 }
