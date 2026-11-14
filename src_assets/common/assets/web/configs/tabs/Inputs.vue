@@ -227,7 +227,7 @@ watch(
     ></Checkbox>
 
     <!-- Text Clipboard Sharing -->
-    <div class="mb-3" v-if="platform === 'windows'">
+    <div class="mb-3" v-if="platform === 'windows' || platform === 'macos'">
       <label for="clipboard_mode" class="form-label">{{ $t('config.clipboard_mode') }}</label>
       <select id="clipboard_mode" class="form-select" v-model="config.clipboard_mode">
         <option value="disabled">{{ $t('config.clipboard_disabled') }}</option>

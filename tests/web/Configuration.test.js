@@ -116,9 +116,9 @@ describe('network configuration', () => {
 })
 
 describe('clipboard input configuration', () => {
-  it('defaults to disabled and saves permitted directions on Windows', async () => {
+  it.each(['windows', 'macos'])('defaults to disabled and saves permitted directions on %s', async platform => {
     const config = { clipboard_mode: 'disabled', controller: 'disabled', keyboard: 'disabled', mouse: 'disabled', keybindings: '' }
-    const wrapper = mount(Inputs, { props: { platform: 'windows', config }, global: globalOptions })
+    const wrapper = mount(Inputs, { props: { platform, config }, global: globalOptions })
     expect(wrapper.get('#clipboard_mode').element.value).toBe('disabled')
     expect(wrapper.get('label[for="clipboard_mode"]').text()).toBe('config.clipboard_mode')
     await wrapper.get('#clipboard_mode').setValue('host_to_client')
@@ -127,7 +127,7 @@ describe('clipboard input configuration', () => {
     expect(config.clipboard_mode).toBe('bidirectional')
   })
 
-  it.each(['linux', 'macos'])('hides Windows clipboard sharing on %s', platform => {
+  it.each(['linux'])('hides unsupported clipboard sharing on %s', platform => {
     const config = { clipboard_mode: 'disabled', controller: 'disabled', keyboard: 'disabled', mouse: 'disabled', keybindings: '' }
     const wrapper = mount(Inputs, { props: { platform, config }, global: globalOptions })
     expect(wrapper.find('#clipboard_mode').exists()).toBe(false)
