@@ -111,11 +111,14 @@ const config = ref(props.config)
         :config="config"
     />
 
+    <ViewportCrop v-if="platform === 'windows' || platform === 'macos'"
+                  :config="config" :capture-scale-supported="platform === 'macos'"
+                  :monitor-switch-supported="platform === 'windows'" />
+
     <PlatformLayout :platform="platform">
       <template #windows>
-        <ViewportCrop :config="config" />
         <LowBandwidth :config="config" />
-    <CursorFocus :config="config" />
+        <CursorFocus :config="config" />
       </template>
     </PlatformLayout>
   </div>

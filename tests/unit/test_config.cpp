@@ -394,6 +394,7 @@ TEST_F(ConfigPersistenceTest, ViewportCropParsesAndRejectsInvalidDeadzoneBounds)
   EXPECT_EQ(original.deadzone_width, 20);
   EXPECT_EQ(original.deadzone_height, 20);
   EXPECT_FALSE(original.monitor_switch);
+  EXPECT_FALSE(original.macos_1x);
   EXPECT_EQ(original.monitor_switch_delay, 600);
   config::apply_config_for_test("viewport_crop_monitor_switch = enabled\nviewport_crop_monitor_switch_delay = 800\n");
   EXPECT_TRUE(config::video.viewport_crop.monitor_switch);
@@ -416,6 +417,10 @@ TEST_F(ConfigPersistenceTest, ViewportCropParsesAndRejectsInvalidDeadzoneBounds)
   EXPECT_FALSE(config::video.viewport_crop.enabled);
   EXPECT_EQ(config::video.viewport_crop.deadzone_width, 0);
   EXPECT_EQ(config::video.viewport_crop.deadzone_height, 0);
+  config::apply_config_for_test("viewport_crop_macos_1x = enabled\n");
+  EXPECT_TRUE(config::video.viewport_crop.macos_1x);
+  config::apply_config_for_test("viewport_crop_macos_1x = disabled\n");
+  EXPECT_FALSE(config::video.viewport_crop.macos_1x);
 }
 
 /**

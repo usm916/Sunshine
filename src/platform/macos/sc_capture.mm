@@ -264,7 +264,7 @@ API_AVAILABLE(macos(14.0))
     config.height = self.frameHeight;
     config.pixelFormat = self.pixelFormat;
     config.showsCursor = YES;
-    config.captureResolution = SCCaptureResolutionBest;
+    config.captureResolution = self.usesNominalResolution ? SCCaptureResolutionNominal : SCCaptureResolutionBest;
     config.preservesAspectRatio = YES;
     // Slightly below the target interval: an interval of exactly 1/fps beats against
     // WindowServer's delivery clock and suppresses frames that arrive marginally early.

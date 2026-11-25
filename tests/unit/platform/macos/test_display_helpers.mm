@@ -12,6 +12,7 @@
   #include <cstdint>
   #include <cstring>
   #include <memory>
+  #include <type_traits>
 
   // platform includes
   #import <CoreGraphics/CoreGraphics.h>
@@ -43,14 +44,16 @@ namespace {
    * @brief Create an IOSurface-backed pixel buffer.
    *
    * @param format Pixel format of the buffer.
+   * @param width Width in pixels.
+   * @param height Height in pixels.
    * @return Retained pixel buffer, or nullptr on failure.
    */
-  CVPixelBufferRef make_pixel_buffer(OSType format) {
+  CVPixelBufferRef make_pixel_buffer(OSType format, int width = 64, int height = 32) {
     NSDictionary *attrs = @{
       (NSString *) kCVPixelBufferIOSurfacePropertiesKey: @ {},
     };
     CVPixelBufferRef pixel_buffer = nullptr;
-    CVPixelBufferCreate(kCFAllocatorDefault, 64, 32, format, (__bridge CFDictionaryRef) attrs, &pixel_buffer);
+    CVPixelBufferCreate(kCFAllocatorDefault, width, height, format, (__bridge CFDictionaryRef) attrs, &pixel_buffer);
     return pixel_buffer;
   }
 
@@ -128,7 +131,114 @@ namespace {
 
     CVPixelBufferRelease(pixel_buffer);
   }
+
+  /**
+   * @brief Compare both cropped planes to a position-coded source, including padding and stride.
+   * @tparam T Pixel component storage type.
+   * @param format Bi-planar pixel format.
+   * @param black_luma Black component in the format's range.
+   * @param neutral_chroma Neutral component in the format's range.
+   */
+  template<class T>
+  void expect_native_viewport(OSType format, T black_luma, T neutral_chroma) {
+    util::safe_ptr<std::remove_pointer_t<CVPixelBufferRef>, CVPixelBufferRelease> source {make_pixel_buffer(format, 12, 8)};
+    util::safe_ptr<std::remove_pointer_t<CVPixelBufferRef>, CVPixelBufferRelease> output {make_pixel_buffer(format, 6, 12)};
+    ASSERT_TRUE(source);
+    ASSERT_TRUE(output);
+    ASSERT_EQ(CVPixelBufferLockBaseAddress(source.get(), 0), kCVReturnSuccess);
+    const auto sample = [](int row, int component) {
+      return static_cast<T>((30 + row * 12 + component) << (sizeof(T) == 2 ? 6 : 0));
+    };
+    for (std::size_t plane = 0; plane < 2; ++plane) {
+      auto *base = static_cast<std::uint8_t *>(CVPixelBufferGetBaseAddressOfPlane(source.get(), plane));
+      const auto stride = CVPixelBufferGetBytesPerRowOfPlane(source.get(), plane);
+      for (int row = 0; row < (plane == 0 ? 8 : 4); ++row) {
+        auto *components = reinterpret_cast<T *>(base + row * stride);
+        for (int x = 0; x < 12; ++x) {
+          components[x] = sample(row, x);
+        }
+      }
+    }
+    CVPixelBufferUnlockBaseAddress(source.get(), 0);
+    CVBufferSetAttachment(source.get(), kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+    CVBufferSetAttachment(source.get(), kCVImageBufferCleanApertureKey, kCFBooleanTrue, kCVAttachmentMode_ShouldPropagate);
+    ASSERT_EQ(CVPixelBufferLockBaseAddress(source.get(), kCVPixelBufferLock_ReadOnly), kCVReturnSuccess);
+    const video::viewport::frame_t viewport {3, 0, 6, 8, 12, 8, 6, 12, true};
+    const bool copied = platf::display_helpers::copy_viewport(source.get(), output.get(), viewport);
+    CVPixelBufferUnlockBaseAddress(source.get(), kCVPixelBufferLock_ReadOnly);
+    ASSERT_TRUE(copied);
+    ASSERT_EQ(CVPixelBufferLockBaseAddress(output.get(), kCVPixelBufferLock_ReadOnly), kCVReturnSuccess);
+    for (std::size_t plane = 0; plane < 2; ++plane) {
+      const auto *base = static_cast<const std::uint8_t *>(CVPixelBufferGetBaseAddressOfPlane(output.get(), plane));
+      const auto stride = CVPixelBufferGetBytesPerRowOfPlane(output.get(), plane);
+      const int padding = plane == 0 ? 2 : 1;
+      const int source_start = plane == 0 ? 3 : 2;
+      const int height = plane == 0 ? 12 : 6;
+      for (int row = 0; row < height; ++row) {
+        const auto *components = reinterpret_cast<const T *>(base + row * stride);
+        for (int x = 0; x < 6; ++x) {
+          const auto expected = row < padding || row >= height - padding ? (plane == 0 ? black_luma : neutral_chroma) : sample(row - padding, x + source_start);
+          EXPECT_EQ(components[x], expected) << "Plane " << plane << ", row " << row << ", component " << x;
+        }
+      }
+    }
+    CVPixelBufferUnlockBaseAddress(output.get(), kCVPixelBufferLock_ReadOnly);
+    util::safe_ptr_v2<const void, void, CFRelease> primaries {CVBufferCopyAttachment(output.get(), kCVImageBufferColorPrimariesKey, nullptr)};
+    ASSERT_TRUE(primaries);
+    EXPECT_TRUE(CFEqual(primaries.get(), kCVImageBufferColorPrimaries_ITU_R_709_2));
+    EXPECT_FALSE(CVBufferHasAttachment(output.get(), kCVImageBufferCleanApertureKey));
+  }
 }  // namespace
+
+TEST(DisplayHelpers, CopiesNativeNv12PixelsAndPadsShortAxis) {
+  expect_native_viewport<std::uint8_t>(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, 16, 128);
+}
+
+TEST(DisplayHelpers, CopiesNativeP010PixelsAndPadsShortAxis) {
+  expect_native_viewport<std::uint16_t>(kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, 64 << 6, 512 << 6);
+}
+
+TEST(DisplayHelpers, RejectsMismatchedViewportBuffers) {
+  util::safe_ptr<std::remove_pointer_t<CVPixelBufferRef>, CVPixelBufferRelease> source {make_pixel_buffer(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, 12, 8)};
+  util::safe_ptr<std::remove_pointer_t<CVPixelBufferRef>, CVPixelBufferRelease> output {make_pixel_buffer(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, 6, 8)};
+  util::safe_ptr<std::remove_pointer_t<CVPixelBufferRef>, CVPixelBufferRelease> other_format {make_pixel_buffer(kCVPixelFormatType_32BGRA, 6, 8)};
+  ASSERT_TRUE(source && output && other_format);
+  video::viewport::frame_t viewport {1, 0, 6, 8, 12, 8, 6, 8, true};
+  EXPECT_FALSE(platf::display_helpers::copy_viewport(source.get(), nullptr, viewport));
+  EXPECT_FALSE(platf::display_helpers::copy_viewport(source.get(), source.get(), viewport));
+  EXPECT_FALSE(platf::display_helpers::copy_viewport(source.get(), other_format.get(), viewport));
+  viewport.x = 7;
+  EXPECT_FALSE(platf::display_helpers::copy_viewport(source.get(), output.get(), viewport));
+}
+
+TEST(DisplayHelpers, LogicalCaptureAvoidsCroppingWhenTheRequestedFrameFits) {
+  const auto capture = platf::display_helpers::logical_capture_size({5120, 2880}, {2560, 1440});
+  EXPECT_EQ(capture, (std::pair {2560, 1440}));
+  EXPECT_TRUE(video::viewport::track({}, {true}, 5120, 2880, 2560, 1440, {}).active);
+  EXPECT_FALSE(video::viewport::track({}, {true}, capture.first, capture.second, 2560, 1440, {}).active);
+  const auto portrait = video::viewport::track({}, {true}, capture.first, capture.second, 1512, 1594, {});
+  EXPECT_TRUE(portrait.active);
+  EXPECT_EQ(portrait.width, 1512);
+  EXPECT_EQ(portrait.height, 1440);
+  EXPECT_EQ(portrait.y, 0);
+}
+
+TEST(DisplayHelpers, LogicalCaptureAlignsReducedBuffersAndPreservesNativeFallbacks) {
+  using platf::display_helpers::logical_capture_size;
+  EXPECT_EQ(logical_capture_size({3456, 2234}, {1728, 1117}), (std::pair {1728, 1116}));
+  EXPECT_EQ(logical_capture_size({1920, 1080}, {1920, 1080}), (std::pair {1920, 1080}));
+  EXPECT_EQ(logical_capture_size({1920, 1080}, {0, 0}), (std::pair {1920, 1080}));
+  EXPECT_EQ(logical_capture_size({1920, 1080}, {2560, 1440}), (std::pair {1920, 1080}));
+}
+
+TEST(DisplayHelpers, MapsCursorToRetinaCapturePixelsOnOffsetDisplay) {
+  const auto display = CGRectMake(-1600, 100, 1600, 900);
+  using platf::display_helpers::cursor_anchor;
+  EXPECT_EQ(cursor_anchor(display, CGPointMake(-1500, 200), 3200, 1800), (std::pair {200, 200}));
+  EXPECT_EQ(cursor_anchor(display, CGPointMake(-1500, 200), 3200, 1350), (std::pair {200, 150}));
+  EXPECT_FALSE(cursor_anchor(display, CGPointMake(1, 200), 3200, 1800));
+  EXPECT_FALSE(cursor_anchor(display, CGPointMake(-1500, 200), 3200, 0));
+}
 
 TEST(DisplayHelpers, FillBlack8BitVideoRangeUsesLegalBlackAndNeutralChroma) {
   CVPixelBufferRef pixel_buffer = make_pixel_buffer(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);

@@ -1740,6 +1740,7 @@ namespace config {
     int_f(vars, "max_bitrate", video.max_bitrate);
     double_between_f(vars, "minimum_fps_target", video.minimum_fps_target, {0.0, 1000.0});
     bool_f(vars, "viewport_crop", video.viewport_crop.enabled);
+    bool_f(vars, "viewport_crop_macos_1x", video.viewport_crop.macos_1x);
     int_between_f(vars, "viewport_crop_deadzone_width", video.viewport_crop.deadzone_width, {0, 16384});
     int_between_f(vars, "viewport_crop_deadzone_height", video.viewport_crop.deadzone_height, {0, 16384});
     bool_f(vars, "viewport_crop_monitor_switch", video.viewport_crop.monitor_switch);

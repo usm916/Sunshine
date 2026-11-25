@@ -4,6 +4,8 @@
  */
 #pragma once
 
+#include "compat/viewport_pointer.h"
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -22,6 +24,7 @@ namespace video::viewport {
     int deadzone_height = 20;  ///< Top/bottom edge switch band in pixels; zero selects 20, limited to prevent overlap oscillation.
     bool monitor_switch = false;  ///< Opt in to stationary edge-center monitor changes for one active stream.
     int monitor_switch_delay = 600;  ///< Required stationary dwell in milliseconds, validated to 100..5000.
+    bool macos_1x = false;  ///< Capture in macOS logical display units before tracking the crop.
   };
 
   /**
@@ -205,12 +208,66 @@ namespace video::viewport {
   }
 
   /**
+   * @brief Validate a monitor-local pointer against the current capture.
+   * @param frame Current source geometry.
+   * @param display_id Generation published alongside the current input port.
+   * @param requested_display Generation received from the client.
+   * @param x Monitor-local physical X.
+   * @param y Monitor-local physical Y.
+   * @return Whether the pointer can be sent to this input port.
+   */
+  inline bool accepts_pointer(const frame_t &frame, std::uint32_t display_id, std::uint32_t requested_display, int x, int y) {
+    return frame.active && display_id != 0 && display_id == requested_display &&
+           x >= 0 && x < frame.source_width && y >= 0 && y < frame.source_height;
+  }
+
+  /**
    * @brief Shared viewport and direct-contact state; each connection owns its own instance.
    */
   struct state_t {
     settings_t settings;  ///< Immutable session policy.
     std::mutex mutex;  ///< Serializes frame submission and direct-input coordinate snapshots.
     frame_t frame;  ///< Last submitted source rectangle; protected by mutex.
+    std::optional<std::pair<int, int>> cursor;  ///< Monitor-local host pointer for the last conversion.
+    std::uint32_t display_id = 0;  ///< Capture generation, protected by mutex.
+
+    /**
+     * @brief Invalidate coordinates from the prior capture before publishing a new input port.
+     * @return The input port's new generation.
+     */
+    std::uint32_t begin_display() {
+      const std::lock_guard lock(mutex);
+      frame = {};
+      cursor.reset();
+      if (++display_id == 0) {
+        ++display_id;
+      }
+      return display_id;
+    }
+
+    /**
+     * @brief Copy metadata for the just-converted video frame.
+     * @return An active crop in wire range, or an empty frame on a full-monitor capture.
+     */
+    SS_VIEWPORT_FRAME pointer_frame() {
+      const std::lock_guard lock(mutex);
+      if (!frame.active || frame.source_width > UINT16_MAX || frame.source_height > UINT16_MAX) {
+        return {};
+      }
+      const bool cursor_known = cursor && accepts_pointer(frame, display_id, display_id, cursor->first, cursor->second);
+      return {
+        display_id,
+        static_cast<std::uint16_t>(frame.source_width),
+        static_cast<std::uint16_t>(frame.source_height),
+        static_cast<std::uint16_t>(frame.x),
+        static_cast<std::uint16_t>(frame.y),
+        static_cast<std::uint16_t>(frame.width),
+        static_cast<std::uint16_t>(frame.height),
+        static_cast<std::uint16_t>(cursor_known ? cursor->first : SS_VIEWPORT_CURSOR_UNKNOWN),
+        static_cast<std::uint16_t>(cursor_known ? cursor->second : SS_VIEWPORT_CURSOR_UNKNOWN),
+      };
+    }
+
     std::unordered_set<std::uint64_t> contacts;  ///< Pressed touch/pen contacts; protected by mutex.
 
     /**

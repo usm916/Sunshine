@@ -50,6 +50,10 @@ API_AVAILABLE(macos(14.0))
  * @brief Output frame height property.
  */
 @property (nonatomic, assign) int frameHeight;
+/**
+ * @brief Whether to capture at one pixel per logical display point.
+ */
+@property (nonatomic, assign) BOOL usesNominalResolution;
 
 /**
  * @brief Content filter selecting the captured display.

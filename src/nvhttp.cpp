@@ -1295,6 +1295,7 @@ namespace nvhttp {
     tree.put("root.ServerCodecModeSupport", codec_mode_flags);
     tree.put("root.CustomClipboardVersion", platf::clipboard_permissions() ? SS_CLIPBOARD_VERSION : 0);
     tree.put("root.CustomClipboardDirections", platf::clipboard_permissions());
+    tree.put("root.CustomInputOnlyVersion", 1);
 
     if (!config::nvhttp.external_ip.empty()) {
       tree.put("root.ExternalIP", config::nvhttp.external_ip);
@@ -1404,9 +1405,15 @@ namespace nvhttp {
     }
 
     auto appid = util::from_view(get_arg(args, "appid"));
+    const bool input_only = get_arg(args, "inputOnly", "0") == "1";
+    if (input_only && appid != 0) {
+      tree.put("root.<xmlattr>.status_code", 400);
+      tree.put("root.<xmlattr>.status_message", "Input-only sessions require appid 0");
+      return;
+    }
 
     auto current_appid = proc::proc.running();
-    if (current_appid > 0) {
+    if (!input_only && current_appid > 0) {
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", 400);
       tree.put("root.<xmlattr>.status_message", "An app is already running on this host");
@@ -1414,10 +1421,19 @@ namespace nvhttp {
       return;
     }
 
-    host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
-    auto launch_session = make_launch_session(host_audio, args);
+    if (!input_only) {
+      host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
+    }
+    auto launch_session = make_launch_session(input_only ? false : host_audio, args);
+    launch_session->input_only = input_only;
 
-    if (rtsp_stream::session_count() == 0) {
+    if (input_only && (!launch_session->rtsp_cipher || launch_session->gcm_key.size() != 16)) {
+      tree.put("root.<xmlattr>.status_code", 403);
+      tree.put("root.<xmlattr>.status_message", "Input-only sessions require encrypted transport");
+      return;
+    }
+
+    if (!input_only && rtsp_stream::media_session_count() == 0) {
       // The display should be restored in case something fails as there are no other sessions.
       revert_display_configuration = true;
 
@@ -1472,6 +1488,9 @@ namespace nvhttp {
       )
     );
     tree.put("root.gamesession", 1);
+    if (input_only) {
+      tree.put("root.CustomInputOnlyVersion", 1);
+    }
 
     rtsp_stream::launch_session_raise(launch_session);
 
@@ -1526,7 +1545,7 @@ namespace nvhttp {
     // Newer Moonlight clients send localAudioPlayMode on /resume too,
     // so we should use it if it's present in the args and there are
     // no active sessions we could be interfering with.
-    const bool no_active_sessions {rtsp_stream::session_count() == 0};
+    const bool no_active_sessions {rtsp_stream::media_session_count() == 0};
     if (no_active_sessions && args.find("localAudioPlayMode"s) != std::end(args)) {
       host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     }

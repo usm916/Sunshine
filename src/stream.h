@@ -47,10 +47,20 @@ namespace stream {
 
     uint32_t encryptionFlagsEnabled;  ///< Bitmask of GameStream encryption features enabled for the session.
 
+    bool viewport_pointer = false;  ///< Client opted into frame-synchronized monitor-local pointer input.
+    bool input_only = false;  ///< Whether capture and media workers are omitted.
+
     std::optional<int> gcmap;  ///< Optional game-controller mapping override from the launch request.
   };
 
   namespace session {
+    /**
+     * @brief Check whether a session omits audio and video capture.
+     * @param session Active connection.
+     * @return True for an input-only connection.
+     */
+    bool is_input_only(const session_t &session);
+
     /**
      * @brief Enumerates supported state options.
      */

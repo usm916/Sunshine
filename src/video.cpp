@@ -556,6 +556,7 @@ namespace video {
       sps = std::move(other.sps);
       vps = std::move(other.vps);
       frame_timestamps = std::move(other.frame_timestamps);
+      viewport_frames = std::move(other.viewport_frames);
 
       inject = other.inject;
 
@@ -620,6 +621,7 @@ namespace video {
     int inject;  ///< Number of upcoming IDR frames that should receive rewritten parameter sets.
 
     frame_timestamp_queue_t frame_timestamps;  ///< Capture timestamps of in-flight frames keyed by pts, awaiting their encoded packets.
+    std::deque<std::pair<int64_t, SS_VIEWPORT_FRAME>> viewport_frames;  ///< In-flight active crop metadata keyed by encoder PTS.
   };
 
   /**
@@ -2086,13 +2088,20 @@ namespace video {
    * @param packets Output queue that receives encoded packets.
    * @param channel_data Stream session that receives each encoded packet.
    * @param frame_timestamp Capture timestamp associated with the encoded frame.
+   * @param viewport_frame Crop metadata from the conversion of the submitted frame.
    * @return 0 when packets are queued; nonzero when encoding or packetization fails.
    */
-  int encode_avcodec(int64_t frame_nr, avcodec_encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, stream::session_t *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp) {
+  int encode_avcodec(int64_t frame_nr, avcodec_encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, stream::session_t *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp, const SS_VIEWPORT_FRAME &viewport_frame) {
     auto &frame = session.device->frame;
     frame->pts = frame_nr;
 
     remember_frame_timestamp(session.frame_timestamps, frame_nr, frame_timestamp);
+    if (viewport_frame.displayId != 0) {
+      session.viewport_frames.emplace_back(frame_nr, viewport_frame);
+      if (session.viewport_frames.size() > 128) {
+        session.viewport_frames.pop_front();
+      }
+    }
 
     auto &ctx = session.avcodec_ctx;
 
@@ -2153,6 +2162,11 @@ namespace video {
       }
 
       packet->frame_timestamp = match_frame_timestamp(session.frame_timestamps, av_packet->pts);
+      const auto viewport = std::ranges::find(session.viewport_frames, av_packet->pts, &decltype(session.viewport_frames)::value_type::first);
+      if (viewport != session.viewport_frames.end()) {
+        packet->viewport_frame = viewport->second;
+        session.viewport_frames.erase(viewport);
+      }
 
       packet->replacements = &session.replacements;
       packet->channel_data = channel_data;
@@ -2170,9 +2184,10 @@ namespace video {
    * @param packets Output queue that receives the encoded packet.
    * @param channel_data Stream session that receives the encoded packet.
    * @param frame_timestamp Capture timestamp associated with the encoded frame.
+   * @param viewport_frame Crop metadata from the conversion of the submitted frame.
    * @return 0 when packets are queued; nonzero when NVENC encoding fails.
    */
-  int encode_nvenc(int64_t frame_nr, nvenc_encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, stream::session_t *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp) {
+  int encode_nvenc(int64_t frame_nr, nvenc_encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, stream::session_t *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp, const SS_VIEWPORT_FRAME &viewport_frame) {
     auto encoded_frame = session.encode_frame(frame_nr);
     if (encoded_frame.data.empty()) {
       BOOST_LOG(error) << "NvENC returned empty packet";
@@ -2187,6 +2202,9 @@ namespace video {
     packet->channel_data = channel_data;
     packet->after_ref_frame_invalidation = encoded_frame.after_ref_frame_invalidation;
     packet->frame_timestamp = frame_timestamp;
+    if (encoded_frame.frame_index == frame_nr) {
+      packet->viewport_frame = viewport_frame;
+    }
     packets->raise(std::move(packet));
 
     return 0;
@@ -2200,9 +2218,10 @@ namespace video {
    * @param packets Output queue that receives the encoded packet.
    * @param channel_data Stream session that receives the encoded packet.
    * @param frame_timestamp Capture timestamp associated with the encoded frame.
+   * @param viewport_frame Crop metadata from the conversion of the submitted frame.
    * @return 0 when packets are queued; nonzero when VideoToolbox encoding fails.
    */
-  int encode_vt(int64_t frame_nr, vt_encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, stream::session_t *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp) {
+  int encode_vt(int64_t frame_nr, vt_encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, stream::session_t *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp, const SS_VIEWPORT_FRAME &viewport_frame) {
     auto encoded_frame = session.encode_frame(frame_nr);
     if (encoded_frame.data.empty()) {
       BOOST_LOG(error) << "VideoToolbox returned empty packet";
@@ -2216,6 +2235,9 @@ namespace video {
     auto packet = std::make_unique<packet_raw_generic>(std::move(encoded_frame.data), encoded_frame.frame_index, encoded_frame.idr);
     packet->channel_data = channel_data;
     packet->frame_timestamp = frame_timestamp;
+    if (encoded_frame.frame_index == frame_nr) {
+      packet->viewport_frame = viewport_frame;
+    }
     packets->raise(std::move(packet));
 
     return 0;
@@ -2229,15 +2251,17 @@ namespace video {
    * @param packets Packets queued or emitted by the stream.
    * @param channel_data Channel data.
    * @param frame_timestamp Frame timestamp.
+   * @param viewport_crop Conversion state from which the submitted frame metadata is taken.
    * @return 0 when the frame is encoded and queued; nonzero on encoder failure.
    */
-  int encode(int64_t frame_nr, encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, stream::session_t *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp) {
+  int encode(int64_t frame_nr, encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, stream::session_t *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp, const std::shared_ptr<viewport::state_t> &viewport_crop = {}) {
+    const auto viewport_frame = viewport_crop ? viewport_crop->pointer_frame() : SS_VIEWPORT_FRAME {};
     if (auto avcodec_session = dynamic_cast<avcodec_encode_session_t *>(&session)) {
-      return encode_avcodec(frame_nr, *avcodec_session, packets, channel_data, frame_timestamp);
+      return encode_avcodec(frame_nr, *avcodec_session, packets, channel_data, frame_timestamp, viewport_frame);
     } else if (auto nvenc_session = dynamic_cast<nvenc_encode_session_t *>(&session)) {
-      return encode_nvenc(frame_nr, *nvenc_session, packets, channel_data, frame_timestamp);
+      return encode_nvenc(frame_nr, *nvenc_session, packets, channel_data, frame_timestamp, viewport_frame);
     } else if (auto vt_session = dynamic_cast<vt_encode_session_t *>(&session)) {
-      return encode_vt(frame_nr, *vt_session, packets, channel_data, frame_timestamp);
+      return encode_vt(frame_nr, *vt_session, packets, channel_data, frame_timestamp, viewport_frame);
     }
 
     return -1;
@@ -2848,7 +2872,7 @@ namespace video {
         bitrate_result_events->raise(*result);
       }
 
-      if (encode(frame_nr++, *session, packets, channel_data, frame_timestamp)) {
+      if (encode(frame_nr++, *session, packets, channel_data, frame_timestamp, config.viewport_crop)) {
         BOOST_LOG(error) << "Could not encode video packet"sv;
         return;
       }
@@ -2911,7 +2935,8 @@ namespace video {
       scalar_tpcoords,
       display_env_logical_width,
       display_env_logical_height,
-      config.viewport_crop
+      config.viewport_crop,
+      config.viewport_crop ? config.viewport_crop->begin_display() : 0,
     };
   }
 
@@ -2965,7 +2990,7 @@ namespace video {
 
     if (result) {
       if (!result->set_viewport_crop(config.viewport_crop)) {
-        BOOST_LOG(error) << "Viewport crop requires a Windows D3D11 hardware encoder";
+        BOOST_LOG(error) << "Viewport crop is supported by Windows D3D11 or macOS VideoToolbox hardware encoding";
         return {};
       }
       result->set_cursor_focus(config.cursor_focus);
@@ -3146,7 +3171,7 @@ namespace video {
             frame_timestamp = captured_image->frame_timestamp;
           }
 
-          if (encode(ctx->frame_nr++, *pos->session, ctx->packets, ctx->channel_data, frame_timestamp)) {
+          if (encode(ctx->frame_nr++, *pos->session, ctx->packets, ctx->channel_data, frame_timestamp, ctx->config.viewport_crop)) {
             BOOST_LOG(error) << "Could not encode video packet"sv;
             ctx->shutdown_event->raise(true);
 

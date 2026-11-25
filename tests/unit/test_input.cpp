@@ -188,6 +188,14 @@ TEST(InputPacketValidationTest, RejectsDeclaredSizesOutsideTheAvailableBuffer) {
   EXPECT_FALSE(input::testing::is_valid_input_packet(overflowing_size));
 }
 
+TEST(InputPacketValidationTest, ViewportPointerRequiresExactPacketSize) {
+  constexpr auto size = 16;
+  EXPECT_TRUE(input::testing::is_valid_input_packet(make_input_packet(SS_VIEWPORT_POINTER_MAGIC, size - 4, size)));
+  EXPECT_FALSE(input::testing::is_valid_input_packet(make_input_packet(SS_VIEWPORT_POINTER_MAGIC, size - 5, size)));
+  EXPECT_FALSE(input::testing::is_valid_input_packet(make_input_packet(SS_VIEWPORT_POINTER_MAGIC, size - 4, size - 1)));
+  EXPECT_FALSE(input::testing::is_valid_input_packet(make_input_packet(SS_VIEWPORT_POINTER_MAGIC, size - 4, size + 1)));
+}
+
 TEST(InputPacketValidationTest, ValidatesUnicodePacketBoundsWithoutOverflow) {
   const auto empty_packet = make_input_packet(UTF8_TEXT_EVENT_MAGIC, sizeof(std::uint32_t), sizeof(NV_INPUT_HEADER));
   EXPECT_TRUE(input::testing::is_valid_input_packet(empty_packet));
@@ -748,6 +756,18 @@ TEST_F(InputGamepadSessionTest, DirectCropContactsNormalizeToFullMonitorAndReset
   EXPECT_TRUE(port.viewport_crop->contacts.empty());
 }
 
+TEST_F(InputGamepadSessionTest, CropCoordinatesUseRetinaDisplayPointsAndMonitorOffset) {
+  auto session_mail = std::make_shared<safe::mail_raw_t>();
+  auto stream_input = input::alloc(session_mail, "retina-crop-client");
+  input::touch_port_t port {{-1920, 40, 1920, 1080, 1920, 1080}, 3840, 1080, 0, 0, 2.0f, 2.0f, 3840, 1080};
+  port.viewport_crop = std::make_shared<video::viewport::state_t>();
+  port.viewport_crop->frame = {960, 540, 1920, 1080, 3840, 2160, 1920, 1080, true};
+  session_mail->event<input::touch_port_t>(mail::touch_port)->raise(port);
+  EXPECT_EQ(input::testing::map_absolute_point(stream_input, 0, 0, 1920, 1080), (std::pair<float, float> {-1440, 310}));
+  EXPECT_EQ(input::testing::map_absolute_point(stream_input, 960, 540, 1920, 1080), (std::pair<float, float> {-960, 580}));
+  EXPECT_EQ(input::testing::map_direct_pointer(stream_input, false, LI_TOUCH_EVENT_DOWN, 1), (std::pair<float, float> {0.25f, 0.25f}));
+}
+
 TEST_F(InputGamepadSessionTest, TranslatesEditingKeysToCanonicalKeycodes) {
   config::input.keyboard = true;
   config::input.key_repeat_delay = std::chrono::milliseconds {0};
@@ -814,6 +834,72 @@ TEST_F(InputGamepadSessionTest, TranslatesEditingKeysToCanonicalKeycodes) {
     EXPECT_TRUE(event.pressed);
     input::testing::send_keyboard_packet(session, normalized_key, 0, non_normalized, true);
   }
+}
+
+TEST_F(InputGamepadSessionTest, ViewportPacketsMoveAcrossCropAndRejectAnOldDisplay) {
+  auto mail = std::make_shared<safe::mail_raw_t>();
+  auto stream_input = input::alloc(mail, "viewport-pointer-client");
+  ASSERT_NE(stream_input, nullptr);
+  input::testing::set_input_task_sink([](std::shared_ptr<input::input_t>) {
+  });
+
+  auto crop = std::make_shared<video::viewport::state_t>();
+  crop->settings.enabled = true;
+  const auto display_id = crop->begin_display();
+  crop->frame = video::viewport::track({}, crop->settings, 3840, 2160, 2560, 1440, {{0, 0}});
+  mail->event<input::touch_port_t>(mail::touch_port)->raise(input::touch_port_t {
+    {.offset_x = -1920, .offset_y = 0, .width = 2560, .height = 1440, .logical_width = 1920, .logical_height = 1080, .env_offset_x = -1920},
+    7680,
+    2160,
+    0,
+    0,
+    1.5F,
+    2.0F,
+    3840,
+    1080,
+    crop,
+    display_id,
+  });
+
+  const auto enqueue = [&](std::uint32_t id, std::uint16_t x, std::uint16_t y) {
+    constexpr auto packet_size = 16;
+    auto packet = make_input_packet(SS_VIEWPORT_POINTER_MAGIC, packet_size - 4, packet_size);
+    const auto encoded_display = util::endian::big(id);
+    const auto encoded_x = util::endian::big(x);
+    const auto encoded_y = util::endian::big(y);
+    std::memcpy(packet.data() + 8, &encoded_display, sizeof(encoded_display));
+    std::memcpy(packet.data() + 12, &encoded_x, sizeof(encoded_x));
+    std::memcpy(packet.data() + 14, &encoded_y, sizeof(encoded_y));
+    input::passthrough(stream_input, std::move(packet));
+  };
+  enqueue(display_id, 2580, 600);
+  enqueue(display_id, 2600, 700);
+  static_cast<void>(input::testing::process_queued_messages(stream_input));
+  ASSERT_NE(context().mouse, nullptr);
+  EXPECT_EQ(context().mouse->submit_count(), 1);
+  const auto before = context().mouse->last_submitted_event();
+  EXPECT_EQ(before.kind, lvh::MouseEventKind::absolute_motion);
+  EXPECT_FLOAT_EQ(before.absolute_x, 1300);
+  EXPECT_FLOAT_EQ(before.absolute_y, 350);
+
+  crop->frame = video::viewport::track(crop->frame, crop->settings, 3840, 2160, 2560, 1440, {{2600, 700}});
+  ASSERT_EQ(crop->frame.x, 1280);
+  enqueue(display_id, 2600, 700);
+  static_cast<void>(input::testing::process_queued_messages(stream_input));
+  EXPECT_EQ(context().mouse->submit_count(), 2);
+  const auto after = context().mouse->last_submitted_event();
+  EXPECT_FLOAT_EQ(after.absolute_x, before.absolute_x);
+  EXPECT_FLOAT_EQ(after.absolute_y, before.absolute_y);
+
+  enqueue(display_id, 3840, 700);
+  static_cast<void>(input::testing::process_queued_messages(stream_input));
+  EXPECT_EQ(context().mouse->submit_count(), 2);
+
+  crop->begin_display();
+  crop->frame = video::viewport::track({}, crop->settings, 3840, 2160, 2560, 1440, {{2600, 700}});
+  enqueue(display_id, 2600, 700);
+  static_cast<void>(input::testing::process_queued_messages(stream_input));
+  EXPECT_EQ(context().mouse->submit_count(), 2);
 }
 
 TEST_F(InputGamepadSessionTest, RetargetsNativeTouchAndPenWithoutApplyingTheMonitorOffsetTwice) {

@@ -161,7 +161,7 @@ namespace stream {
       return (uint8_t *) (this + 1);
     }
 
-    std::uint8_t headerType;  ///< Always 0x01 for short headers.
+    std::uint8_t headerType;  ///< Standard short header (0x01) or negotiated viewport extension.
 
     // Sunshine extension
     // Frame processing latency, in 1/10 ms units
@@ -1631,9 +1631,12 @@ namespace stream {
         std::copy(payload.end() - 16, payload.end(), std::begin(iv));
       }
 
-      // Clipboard input is accepted only through the authenticated GCM control path.
-      if (plaintext.size() >= sizeof(NV_INPUT_HEADER) && reinterpret_cast<const NV_INPUT_HEADER *>(plaintext.data())->magic == util::endian::little(SS_CLIPBOARD_TEXT_MAGIC)) {
-        return;
+      // Custom inputs require the authenticated modern control stream.
+      if (plaintext.size() >= sizeof(NV_INPUT_HEADER)) {
+        const auto magic = util::endian::little(reinterpret_cast<const NV_INPUT_HEADER *>(plaintext.data())->magic);
+        if (magic == SS_CLIPBOARD_TEXT_MAGIC || magic == SS_VIEWPORT_POINTER_MAGIC) {
+          return;
+        }
       }
       input::passthrough(session->input, std::move(plaintext));
     });
@@ -1708,6 +1711,9 @@ namespace stream {
       // IDX_INPUT_DATA callback will attempt to decrypt unencrypted data, therefore we need pass it directly
       if (type == packetTypes[IDX_INPUT_DATA]) {
         plaintext.erase(std::begin(plaintext), std::begin(plaintext) + 4);
+        if (!session->config.viewport_pointer && plaintext.size() >= sizeof(NV_INPUT_HEADER) && util::endian::little(reinterpret_cast<const NV_INPUT_HEADER *>(plaintext.data())->magic) == SS_VIEWPORT_POINTER_MAGIC) {
+          return;
+        }
         input::passthrough(session->input, std::move(plaintext));
       } else {
         server->call(type, session, next_payload, true);
@@ -1725,6 +1731,7 @@ namespace stream {
     auto broadcast_shutdown_event = mail::man->event<bool>(mail::broadcast_shutdown);
     while (!shutdown_event->peek() && !broadcast_shutdown_event->peek()) {
       bool has_session_awaiting_peer = false;
+      bool has_input_only_session = false;
 
       {
         auto lg = server->_sessions.lock();
@@ -1764,6 +1771,7 @@ namespace stream {
           // Remember if we have a session that's waiting for a peer to connect to the
           // control stream. This ensures the clients are properly notified even when
           // the app terminates before they finish connecting.
+          has_input_only_session |= session->config.input_only;
           if (!session->control.peer) {
             has_session_awaiting_peer = true;
           } else {
@@ -1808,8 +1816,17 @@ namespace stream {
 
       // Don't break until any pending sessions either expire or connect
       if (proc::proc.running() == 0 && !has_session_awaiting_peer) {
-        BOOST_LOG(info) << "Process terminated"sv;
-        break;
+        if (!has_input_only_session) {
+          BOOST_LOG(info) << "Process terminated"sv;
+          break;
+        }
+        // A keyboard/trackpad connection can outlive a streamed app.
+        auto lg = server->_sessions.lock();
+        for (auto *session : *server->_sessions) {
+          if (!session->config.input_only) {
+            session::stop(*session);
+          }
+        }
       }
 
       server->iterate(150ms);
@@ -2066,11 +2083,14 @@ namespace stream {
       }
 
       video_short_frame_header_t frame_header = {};
-      frame_header.headerType = 0x01;  // Short header type
+      const bool include_viewport = session->config.viewport_pointer &&
+                                    SsViewportFrameValid(&packet->viewport_frame, session->config.monitor.width, session->config.monitor.height);
+      const auto header_size = sizeof(frame_header) + (include_viewport ? SS_VIEWPORT_WIRE_SIZE : 0);
+      frame_header.headerType = include_viewport ? SS_VIEWPORT_HEADER_TYPE : 0x01;
       frame_header.frameType = packet->is_idr()                     ? 2 :
                                packet->after_ref_frame_invalidation ? 5 :
                                                                       1;
-      frame_header.lastPayloadLen = (payload.size() + sizeof(frame_header)) % (session->config.packetsize - sizeof(NV_VIDEO_PACKET));
+      frame_header.lastPayloadLen = (payload.size() + header_size) % (session->config.packetsize - sizeof(NV_VIDEO_PACKET));
       if (frame_header.lastPayloadLen == 0) {
         frame_header.lastPayloadLen = session->config.packetsize - sizeof(NV_VIDEO_PACKET);
       }
@@ -2093,7 +2113,12 @@ namespace stream {
       // Insert space for packet headers
       auto blocksize = session->config.packetsize + MAX_RTP_HEADER_SIZE;
       auto payload_blocksize = blocksize - sizeof(video_packet_raw_t);
-      auto payload_new = concat_and_insert(sizeof(video_packet_raw_t), payload_blocksize, std::string_view {(char *) &frame_header, sizeof(frame_header)}, payload);
+      std::array<std::uint8_t, sizeof(frame_header) + SS_VIEWPORT_WIRE_SIZE> header_bytes;
+      std::memcpy(header_bytes.data(), &frame_header, sizeof(frame_header));
+      if (include_viewport) {
+        SsViewportEncode(header_bytes.data() + sizeof(frame_header), &packet->viewport_frame);
+      }
+      auto payload_new = concat_and_insert(sizeof(video_packet_raw_t), payload_blocksize, std::string_view {reinterpret_cast<const char *>(header_bytes.data()), header_size}, payload);
 
       payload = std::string_view {(char *) payload_new.data(), payload_new.size()};
 
@@ -2685,7 +2710,11 @@ namespace stream {
   }
 
   namespace session {
-    std::atomic_uint running_sessions;  ///< Running sessions.
+    std::atomic_uint running_sessions;  ///< Running media sessions.
+
+    bool is_input_only(const session_t &session) {
+      return session.config.input_only;
+    }
 
     /**
      * @brief Platform handle returned from stream setup.
@@ -2823,9 +2852,13 @@ namespace stream {
       });
 
       BOOST_LOG(debug) << "Waiting for video to end..."sv;
-      session.videoThread.join();
+      if (session.videoThread.joinable()) {
+        session.videoThread.join();
+      }
       BOOST_LOG(debug) << "Waiting for audio to end..."sv;
-      session.audioThread.join();
+      if (session.audioThread.joinable()) {
+        session.audioThread.join();
+      }
       BOOST_LOG(debug) << "Waiting for control to end..."sv;
       session.controlEnd.view();
       // Reset input on session stop to avoid stuck repeated keys
@@ -2833,7 +2866,7 @@ namespace stream {
       input::reset(session.input);
 
       // If this is the last session, invoke the platform callbacks
-      if (--running_sessions == 0) {
+      if (!session.config.input_only && --running_sessions == 0) {
         bool revert_display_config {config::video.dd.config_revert_on_disconnect};
         if (proc::proc.running()) {
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
@@ -2884,13 +2917,17 @@ namespace stream {
 
       session.pingTimeout = std::chrono::steady_clock::now() + config::stream.ping_timeout;
 
-      session.audioThread = std::jthread {audioThread, &session};
-      session.videoThread = std::jthread {videoThread, &session};
+      if (!session.config.input_only) {
+        session.audioThread = std::jthread {audioThread, &session};
+        session.videoThread = std::jthread {videoThread, &session};
+      } else {
+        BOOST_LOG(info) << "Input-only session: video and audio capture disabled"sv;
+      }
 
       session.state.store(state_e::RUNNING, std::memory_order_relaxed);
 
       // If this is the first session, invoke the platform callbacks
-      if (++running_sessions == 1) {
+      if (!session.config.input_only && ++running_sessions == 1) {
         platf::streaming_will_start();
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
         system_tray::update_tray_playing(proc::proc.get_last_run_app_name());

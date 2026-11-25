@@ -629,6 +629,7 @@ namespace platf::dxgi {
 
         if (viewport_crop) {
           viewport_crop->frame = crop;
+          viewport_crop->cursor = cursor_known ? std::optional<std::pair<int, int>> {{cursor.x - left, cursor.y - top}} : std::nullopt;
         }
 
         // Release encoder mutex to allow capture code to reuse this image

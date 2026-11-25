@@ -3816,10 +3816,19 @@ adaptive_bitrate = disabled
 ### viewport_crop
 
 <table>
-<tr><td>Description</td><td colspan="2">Send an unscaled viewport when the captured monitor exceeds either client-requested dimension. Windows D3D11 hardware encoding only. The requested stream dimensions stay fixed, with a shorter source axis centered on black padding. Switch between fixed sections following the mouse or text caret using cursor_focus_follow_text and its jitter threshold, independently of background simplification. Each oversized axis has floor(source / visible) + 1 positions evenly spaced from zero to source minus visible, adding one position for exact ratios to preserve overlap. Axes that fit have one position. Preserve the host's physical resolution even with automatic display mode settings. Direct touch and pen contacts freeze panning until release or cancellation. Each connection has independent crop state; Windows input focus remains shared. Reconnect after restarting Sunshine with changed settings. Captures only the selected monitor. Unsupported conversion backends reject crop sessions with an explicit log error.</td></tr>
+<tr><td>Description</td><td colspan="2">Send an unscaled viewport when the selected display exceeds either client-requested dimension. Supported by Windows D3D11 and macOS VideoToolbox. A shorter source axis is centered on black padding. The mouse switches between fixed, overlapping sections; Windows can also follow the text caret with cursor_focus_follow_text. Each oversized axis has floor(source / visible) + 1 positions evenly spaced from zero to source minus visible. Axes that fit have one position. By default, the capture uses the host display's native pixel dimensions. Direct touch and pen contacts freeze switching until release or cancellation. Each connection tracks its own crop. Restart Sunshine and reconnect after changes. Software encoders reject crop sessions with a log error.</td></tr>
 <tr><td>Default</td><td colspan="2">disabled</td></tr>
 <tr><td>Options</td><td colspan="2">enabled, disabled</td></tr>
 <tr><td>Example</td><td colspan="2">viewport_crop = enabled</td></tr>
+</table>
+
+### viewport_crop_macos_1x
+
+<table>
+<tr><td>Description</td><td colspan="2">On macOS with viewport crop enabled, capture at the display's logical resolution before determining whether to crop. A Retina display that looks like 2560×1440 is captured at 2560×1440. Odd reduced dimensions are rounded down for the capture's chroma format. Restart Sunshine and reconnect after changes.</td></tr>
+<tr><td>Default</td><td colspan="2">disabled</td></tr>
+<tr><td>Options</td><td colspan="2">enabled, disabled</td></tr>
+<tr><td>Example</td><td colspan="2">viewport_crop_macos_1x = enabled</td></tr>
 </table>
 
 ### viewport_crop_monitor_switch

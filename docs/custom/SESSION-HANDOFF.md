@@ -331,6 +331,8 @@ GPU検証はWARP上の本番D3D11変換器による画素読み戻しであり�
 
 ## ビルド・Git・関連資料
 
+- [クロップ切り替え時の絶対座標ジャンプ](viewport-pointer-windows.md) に、後から追加したディスプレイ全体基準の入力とWindowsでの確認手順を記録。
+
 - ブランチ `codex/cursor-background-loop`、HEAD `9a7fda754926767f862c2642b53737d2957dadf5`。コミット・pushしていない。
 - origin `https://github.com/usm916/Sunshine.git`、upstream `https://github.com/LizardByte/Sunshine.git`。
 - `third-party/moonlight-common-c`: `ae67fe009386d536569fecc34ba156d581309b54`。

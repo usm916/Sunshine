@@ -81,6 +81,7 @@ namespace rtsp_stream {
     std::string av_ping_payload;  ///< AV ping payload.
     uint32_t control_connect_data;  ///< Client-provided token used when connecting the control channel.
 
+    bool input_only = false;  ///< Whether to start an encrypted control-only connection.
     bool host_audio;  ///< Whether host audio should be played locally.
     std::string unique_id;  ///< Moonlight client unique identifier for this launch request.
     int width;  ///< Frame or display width in pixels.
@@ -119,6 +120,12 @@ namespace rtsp_stream {
    * @return Count of active sessions.
    */
   int session_count();
+
+  /**
+   * @brief Count only active sessions that use the host display and encoder.
+   * @return Number of media sessions.
+   */
+  int media_session_count();
 
   /**
    * @brief Terminates all running streaming sessions.

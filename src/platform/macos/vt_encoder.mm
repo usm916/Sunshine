@@ -13,15 +13,18 @@
 #include <cstdint>
 #include <limits>
 #include <mutex>
+#include <type_traits>
 #include <vector>
 
 // platform includes
 #include <CoreMedia/CoreMedia.h>
+#import <Foundation/Foundation.h>
 #include <VideoToolbox/VideoToolbox.h>
 
 // local includes
 #include "src/logging.h"
 #include "src/platform/macos/av_img_t.h"
+#include "src/platform/macos/display_helpers.h"
 #include "src/platform/macos/vt_encoder.h"
 #include "src/utility.h"
 #include "src/video.h"
@@ -355,13 +358,25 @@ namespace {
      * @param pix_fmt Sunshine pixel format to capture and encode.
      * @param resolution_fn Callback that resizes the capture output.
      * @param pixel_format_fn Callback that selects the capture pixel format.
+     * @param viewport_anchor_fn Cursor location provider for the captured display.
      * @return 0 on success.
      */
-    int init(platf::pix_fmt_e pix_fmt, platf::vt::resolution_fn_t resolution_fn, const platf::vt::pixel_format_fn_t &pixel_format_fn) {
+    int init(platf::pix_fmt_e pix_fmt, platf::vt::resolution_fn_t resolution_fn, const platf::vt::pixel_format_fn_t &pixel_format_fn, platf::vt::viewport_anchor_fn_t viewport_anchor_fn) {
       this->resolution_fn = std::move(resolution_fn);
+      this->viewport_anchor_fn = std::move(viewport_anchor_fn);
       // Must happen before capture starts; the capture backend snapshots it when the stream is created
       pixel_format_fn(pix_fmt == platf::pix_fmt_e::p010 ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
       return 0;
+    }
+
+    /**
+     * @brief Configure macOS crop tracking before capture and encoding begin.
+     * @param state Shared viewport and input state for this stream.
+     * @return True because the native encoder accepts a viewport.
+     */
+    bool set_viewport_crop(const std::shared_ptr<video::viewport::state_t> &state) override {
+      viewport_crop = state;
+      return true;
     }
 
     bool init_encoder(const video::config_t &client_config, const video::sunshine_colorspace_t &colorspace) override {
@@ -374,7 +389,11 @@ namespace {
         return false;
       }
 
-      resolution_fn(client_config.width, client_config.height);
+      output_width = client_config.width;
+      output_height = client_config.height;
+      if (!viewport_crop) {
+        resolution_fn(output_width, output_height);
+      }
 
       session = std::make_unique<vt_compression_session_t>();
       const CMVideoCodecType codec = client_config.videoFormat == 1 ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264;
@@ -388,6 +407,9 @@ namespace {
     int convert(platf::img_t &img) override {
       auto av_img = (platf::av_img_t *) &img;
       if (!av_img->pixel_buffer || !av_img->pixel_buffer->buf) {
+        return -1;
+      }
+      if (viewport_crop && !convert_viewport(av_img->pixel_buffer->buf, pixel_buffer != av_img->pixel_buffer)) {
         return -1;
       }
 
@@ -404,14 +426,108 @@ namespace {
       if (!session || !pixel_buffer) {
         return {};
       }
-      return session->encode(pixel_buffer->buf, frame_index, force_idr);
+      return session->encode(converted_buffer ? converted_buffer.get() : pixel_buffer->buf, frame_index, force_idr);
     }
 
   private:
-    platf::vt::resolution_fn_t resolution_fn;
-    std::unique_ptr<vt_compression_session_t> session;
-    std::shared_ptr<platf::av_sample_buf_t> sample_buffer;
-    std::shared_ptr<platf::av_pixel_buf_t> pixel_buffer;
+    using pixel_buffer_ptr = util::safe_ptr<std::remove_pointer_t<CVPixelBufferRef>, CVPixelBufferRelease>;  ///< Core Video pixel buffer ownership.
+
+    /**
+     * @brief Prepare a buffer at the client's stream size, following the cursor when cropping.
+     * @param source Latest captured pixel buffer, locked by its owning image.
+     * @param new_frame Whether the capture changed since the previous conversion.
+     * @return True if a frame is ready and the rectangle is published to the input path.
+     */
+    bool convert_viewport(CVPixelBufferRef source, bool new_frame) {
+      const int width = static_cast<int>(CVPixelBufferGetWidth(source));
+      const int height = static_cast<int>(CVPixelBufferGetHeight(source));
+      const auto anchor = viewport_anchor_fn ? viewport_anchor_fn(width, height) : std::nullopt;
+      const std::lock_guard lock(viewport_crop->mutex);
+      const auto &previous = viewport_crop->frame;
+      const auto next = video::viewport::track(previous, viewport_crop->settings, width, height, output_width, output_height, anchor, !viewport_crop->contacts.empty());
+
+      if (width == output_width && height == output_height) {
+        converted_buffer.reset();
+      } else if (!converted_buffer || new_frame || next != previous) {
+        auto output = allocate_output_buffer(CVPixelBufferGetPixelFormatType(source));
+        if (!output || !(next.active ? platf::display_helpers::copy_viewport(source, output.get(), next) : scale_to_fit(source, output.get()))) {
+          BOOST_LOG(error) << "Failed to convert the macOS viewport from "sv << width << 'x' << height << " to "sv << output_width << 'x' << output_height;
+          return false;
+        }
+        converted_buffer = std::move(output);
+      }
+
+      if (previous.source_width != width || previous.source_height != height) {
+        BOOST_LOG(info) << (next.active ? "macOS viewport crop: "sv : "macOS viewport crop bypass: "sv) << width << 'x' << height << " -> "sv << output_width << 'x' << output_height;
+      }
+      viewport_crop->frame = next;
+      viewport_crop->cursor = anchor;
+      return true;
+    }
+
+    /**
+     * @brief Take an IOSurface-backed output buffer from a per-session pool.
+     * @param format Pixel format of the capture, including an optional 10-bit fallback.
+     * @return Owned output buffer, or null on allocation failure.
+     */
+    pixel_buffer_ptr allocate_output_buffer(OSType format) {
+      if (!output_pool || pool_format != format) {
+        CVPixelBufferPoolRef pool = nullptr;
+        @autoreleasepool {
+          NSDictionary *attributes = @{
+            (NSString *) kCVPixelBufferWidthKey: @(output_width),
+            (NSString *) kCVPixelBufferHeightKey: @(output_height),
+            (NSString *) kCVPixelBufferPixelFormatTypeKey: @(format),
+            (NSString *) kCVPixelBufferIOSurfacePropertiesKey: @ {},
+          };
+          if (CVPixelBufferPoolCreate(kCFAllocatorDefault, nullptr, (__bridge CFDictionaryRef) attributes, &pool) != kCVReturnSuccess) {
+            return nullptr;
+          }
+        }
+        output_pool.reset(pool);
+        pool_format = format;
+      }
+      CVPixelBufferRef buffer = nullptr;
+      if (CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, output_pool.get(), &buffer) != kCVReturnSuccess) {
+        return nullptr;
+      }
+      return pixel_buffer_ptr {buffer};
+    }
+
+    /**
+     * @brief Fit the whole monitor into a larger stream when no crop is needed.
+     * @param source Captured monitor image.
+     * @param destination Client-sized output image.
+     * @return Whether VideoToolbox completed the aspect-preserving transfer.
+     */
+    bool scale_to_fit(CVPixelBufferRef source, CVPixelBufferRef destination) {
+      if (!pixel_transfer) {
+        VTPixelTransferSessionRef transfer = nullptr;
+        if (VTPixelTransferSessionCreate(kCFAllocatorDefault, &transfer) != noErr) {
+          return false;
+        }
+        pixel_transfer.reset(transfer);
+        if (VTSessionSetProperty(transfer, kVTPixelTransferPropertyKey_ScalingMode, kVTScalingMode_Letterbox) != noErr) {
+          pixel_transfer.reset();
+          return false;
+        }
+      }
+      CVBufferRemoveAllAttachments(destination);
+      return VTPixelTransferSessionTransferImage(pixel_transfer.get(), source, destination) == noErr;
+    }
+
+    platf::vt::resolution_fn_t resolution_fn;  ///< Selects client-scaled capture when crop is disabled.
+    platf::vt::viewport_anchor_fn_t viewport_anchor_fn;  ///< Queries the cursor on the current display.
+    std::shared_ptr<video::viewport::state_t> viewport_crop;  ///< Current session's conversion and input geometry.
+    std::unique_ptr<vt_compression_session_t> session;  ///< Native hardware encoding session.
+    std::shared_ptr<platf::av_sample_buf_t> sample_buffer;  ///< Retains the source image owner.
+    std::shared_ptr<platf::av_pixel_buf_t> pixel_buffer;  ///< Holds the source image read lock.
+    util::safe_ptr<std::remove_pointer_t<CVPixelBufferPoolRef>, CVPixelBufferPoolRelease> output_pool;  ///< Recycles client-sized output surfaces.
+    pixel_buffer_ptr converted_buffer;  ///< Most recently converted frame, if needed.
+    std::unique_ptr<std::remove_pointer_t<VTPixelTransferSessionRef>, decltype(&CFRelease)> pixel_transfer {nullptr, &CFRelease};  ///< Scales a smaller monitor to fit.
+    OSType pool_format = 0;  ///< Pixel format used by the current output pool.
+    int output_width = 0;  ///< Client-requested width in pixels.
+    int output_height = 0;  ///< Client-requested height in pixels.
   };
 }  // namespace
 
@@ -550,14 +666,14 @@ namespace platf::vt {
     return std::min(framerate, level_limit);
   }
 
-  std::unique_ptr<vt_encode_device_t> make_encode_device(pix_fmt_e pix_fmt, resolution_fn_t resolution_fn, const pixel_format_fn_t &pixel_format_fn) {
+  std::unique_ptr<vt_encode_device_t> make_encode_device(pix_fmt_e pix_fmt, resolution_fn_t resolution_fn, const pixel_format_fn_t &pixel_format_fn, viewport_anchor_fn_t viewport_anchor_fn) {
     if (pix_fmt != pix_fmt_e::nv12 && pix_fmt != pix_fmt_e::p010) {
       BOOST_LOG(error) << "Unsupported pixel format for the VideoToolbox encoder"sv;
       return nullptr;
     }
 
     auto device = std::make_unique<::vt_encode_device>();
-    if (device->init(pix_fmt, std::move(resolution_fn), pixel_format_fn)) {
+    if (device->init(pix_fmt, std::move(resolution_fn), pixel_format_fn, std::move(viewport_anchor_fn))) {
       return nullptr;
     }
     return device;

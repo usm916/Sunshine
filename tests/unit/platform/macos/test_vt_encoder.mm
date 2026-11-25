@@ -406,4 +406,85 @@ TEST(VTEncoderHardware, DISABLED_EncodesH264HevcAndMain10AfterCaptureImageRecycl
   }
 }
 
+/**
+ * @brief Exercise cropping, contact freeze, and smaller-source bypass through the native encoder.
+ */
+TEST(VTEncoderHardware, DISABLED_EncodesNativeViewportAndFitsSmallerCapture) {
+  const struct {
+    int source_width;
+    int source_height;
+    int client_width;
+    int client_height;
+  } sizes[] = {
+    {96, 128, 128, 128},
+    {128, 128, 128, 128},
+    {256, 128, 128, 128},
+    {3840, 2160, 2560, 1440},
+    {3840, 2160, 2560, 1600},
+  };
+
+  for (const auto &[source_width, source_height, client_width, client_height] : sizes) {
+    SCOPED_TRACE(::testing::Message() << source_width << 'x' << source_height << " to " << client_width << 'x' << client_height);
+    int pixel_format = 0;
+    int capture_resizes = 0;
+    std::pair<int, int> cursor {8, 8};
+    auto device = platf::vt::make_encode_device(
+      platf::pix_fmt_e::nv12,
+      [&](int, int) {
+        ++capture_resizes;
+      },
+      [&](int format) {
+        pixel_format = format;
+      },
+      [&](int, int) {
+        return std::optional {cursor};
+      }
+    );
+    ASSERT_NE(device, nullptr);
+    auto viewport = std::make_shared<video::viewport::state_t>();
+    viewport->settings.enabled = true;
+    ASSERT_TRUE(device->set_viewport_crop(viewport));
+    video::config_t config {};
+    config.width = client_width;
+    config.height = client_height;
+    config.framerate = 60;
+    // Leave the large fixtures enough bitrate for consecutive 60 FPS frames.
+    config.bitrate = client_width > 128 ? 15000 : 1000;
+    ASSERT_TRUE(device->init_encoder(config, {video::colorspace_e::rec709, false, 8}));
+    EXPECT_EQ(capture_resizes, 0);
+
+    NSDictionary *attrs = @{(NSString *) kCVPixelBufferIOSurfacePropertiesKey: @ {}};
+    CVPixelBufferRef raw_pixels = nullptr;
+    ASSERT_EQ(CVPixelBufferCreate(kCFAllocatorDefault, source_width, source_height, pixel_format, (__bridge CFDictionaryRef) attrs, &raw_pixels), kCVReturnSuccess);
+    cf_ptr<CVPixelBufferRef> pixels {raw_pixels};
+    platf::display_helpers::fill_black(pixels.get());
+    CMVideoFormatDescriptionRef raw_format = nullptr;
+    ASSERT_EQ(CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, pixels.get(), &raw_format), noErr);
+    cf_ptr<CMVideoFormatDescriptionRef> format {raw_format};
+    CMSampleBufferRef raw_sample = nullptr;
+    const CMSampleTimingInfo timing {CMTimeMake(1, 60), kCMTimeZero, kCMTimeInvalid};
+    ASSERT_EQ(CMSampleBufferCreateReadyWithImageBuffer(kCFAllocatorDefault, pixels.get(), format.get(), &timing, &raw_sample), noErr);
+    cf_ptr<CMSampleBufferRef> sample {raw_sample};
+    platf::av_img_t img;
+    img.sample_buffer = std::make_shared<platf::av_sample_buf_t>(sample.get());
+    img.pixel_buffer = std::make_shared<platf::av_pixel_buf_t>(sample.get());
+
+    ASSERT_EQ(device->convert(img), 0);
+    EXPECT_EQ(viewport->snapshot().active, source_width > config.width);
+    EXPECT_EQ(viewport->snapshot().x, 0);
+    EXPECT_TRUE(device->encode_frame(1, true).idr);
+
+    if (source_width > config.width) {
+      viewport->contact(1, true);
+      cursor.first = source_width - 1;
+      ASSERT_EQ(device->convert(img), 0);
+      EXPECT_EQ(viewport->snapshot().x, 0);
+      viewport->contact(1, false);
+      ASSERT_EQ(device->convert(img), 0);
+      EXPECT_EQ(viewport->snapshot().x, source_width - config.width);
+      EXPECT_FALSE(device->encode_frame(2, false).data.empty());
+    }
+  }
+}
+
 #endif

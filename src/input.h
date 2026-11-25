@@ -252,6 +252,7 @@ namespace input {
     int env_logical_width;  ///< Width of the full capture environment after display scaling.
     int env_logical_height;  ///< Height of the full capture environment after display scaling.
     std::shared_ptr<video::viewport::state_t> viewport_crop;  ///< Last submitted crop used by direct input.
+    std::uint32_t viewport_display_id = 0;  ///< Capture generation associated with these input bounds.
 
     /**
      * @brief Check whether the touch-port bounds are initialized.

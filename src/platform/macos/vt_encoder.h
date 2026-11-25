@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <utility>
 #include <vector>
 
 // platform includes
@@ -26,6 +28,11 @@ namespace platf::vt {
    * @brief Callback that selects the capture pixel format.
    */
   using pixel_format_fn_t = std::function<void(int pixel_format)>;
+
+  /**
+   * @brief Query the mouse position in the selected display's capture pixels.
+   */
+  using viewport_anchor_fn_t = std::function<std::optional<std::pair<int, int>>(int width, int height)>;
 
   /**
    * @brief Decide whether to request low-latency rate control before standard rate control.
@@ -84,7 +91,8 @@ namespace platf::vt {
    * @param pix_fmt Sunshine pixel format to capture and encode.
    * @param resolution_fn Callback that resizes the capture output.
    * @param pixel_format_fn Callback that selects the capture pixel format; invoked before capture starts.
+   * @param viewport_anchor_fn Optional cursor location provider for following the desktop viewport.
    * @return Constructed encode device object, or null on failure.
    */
-  std::unique_ptr<vt_encode_device_t> make_encode_device(pix_fmt_e pix_fmt, resolution_fn_t resolution_fn, const pixel_format_fn_t &pixel_format_fn);
+  std::unique_ptr<vt_encode_device_t> make_encode_device(pix_fmt_e pix_fmt, resolution_fn_t resolution_fn, const pixel_format_fn_t &pixel_format_fn, viewport_anchor_fn_t viewport_anchor_fn = {});
 }  // namespace platf::vt

@@ -584,11 +584,17 @@ namespace rtsp_stream {
 
     /**
      * @brief Get the number of active sessions.
+     * @param media_only Whether to exclude input-only connections.
      * @return Count of active sessions.
      */
-    int session_count() {
+    int session_count(bool media_only = false) {
       auto lg = _session_slots.lock();
-      return (int) _session_slots->size();
+      if (media_only) {
+        return static_cast<int>(std::ranges::count_if(*_session_slots, [](const auto &session) {
+          return !stream::session::is_input_only(*session);
+        }));
+      }
+      return static_cast<int>(_session_slots->size());
     }
 
     safe::event_t<std::shared_ptr<launch_session_t>> launch_event;  ///< Launch event.
@@ -706,6 +712,11 @@ namespace rtsp_stream {
     server.clear(false);
 
     return server.session_count();
+  }
+
+  int media_session_count() {
+    server.clear(false);
+    return server.session_count(true);
   }
 
   void terminate_sessions() {
@@ -878,6 +889,12 @@ namespace rtsp_stream {
     // Tell the client about our supported features
     ss << "a=x-ss-general.featureFlags:" << (uint32_t) platf::get_capabilities() << std::endl;
 
+#if defined(_WIN32) || defined(__APPLE__)
+    if (config::video.viewport_crop.enabled && !session.input_only) {
+      ss << "a=" SS_VIEWPORT_HOST_ATTRIBUTE ":1"sv << std::endl;
+    }
+#endif
+
     // Always request new control stream encryption if the client supports it
     uint32_t encryption_flags_supported = SS_ENC_CONTROL_V2 | SS_ENC_AUDIO;
     uint32_t encryption_flags_requested = SS_ENC_CONTROL_V2;
@@ -973,6 +990,10 @@ namespace rtsp_stream {
     std::string_view type {begin, (size_t) std::distance(begin, end)};
 
     std::uint16_t port;
+    if (session.input_only && type != "control"sv) {
+      cmd_not_found(sock, session, std::move(req));
+      return;
+    }
     if (type == "audio"sv) {
       port = net::map_port(stream::AUDIO_STREAM_PORT);
     } else if (type == "video"sv) {
@@ -1161,6 +1182,38 @@ namespace rtsp_stream {
       return;
     }
 
+    auto start_session = [&]() {
+      auto stream_session = stream::session::alloc(config, session);
+      rtsp_server->insert(stream_session);
+
+      if (stream::session::start(*stream_session, sock.remote_endpoint().address().to_string())) {
+        BOOST_LOG(error) << "Failed to start a streaming session"sv;
+
+        rtsp_server->remove(stream_session);
+        respond(sock, session, &option, 500, "Internal Server Error", req->sequenceNumber, {});
+        return;
+      }
+
+      respond(sock, session, &option, 200, "OK", req->sequenceNumber, {});
+    };
+
+    config.input_only = session.input_only;
+    if (config.input_only) {
+      if (!(config.encryptionFlagsEnabled & SS_ENC_CONTROL_V2)) {
+        respond(sock, session, &option, 403, "Forbidden", req->sequenceNumber, {});
+        return;
+      }
+      start_session();
+      return;
+    }
+
+#if defined(_WIN32) || defined(__APPLE__)
+    const auto viewport_pointer = args.find(SS_VIEWPORT_CLIENT_ATTRIBUTE);
+    config.viewport_pointer = config::video.viewport_crop.enabled && config.controlProtocolType == 13 &&
+                              (config.encryptionFlagsEnabled & SS_ENC_CONTROL_V2) &&
+                              viewport_pointer != args.end() && viewport_pointer->second == "1"sv;
+#endif
+
     // When using stereo audio, the audio quality is (strangely) indicated by whether the Host field
     // in the RTSP message matches a local interface's IP address. Fortunately, Moonlight always sends
     // 0.0.0.0 when it wants low quality, so it is easy to check without enumerating interfaces.
@@ -1281,18 +1334,7 @@ namespace rtsp_stream {
       return;
     }
 
-    auto stream_session = stream::session::alloc(config, session);
-    rtsp_server->insert(stream_session);
-
-    if (stream::session::start(*stream_session, sock.remote_endpoint().address().to_string())) {
-      BOOST_LOG(error) << "Failed to start a streaming session"sv;
-
-      rtsp_server->remove(stream_session);
-      respond(sock, session, &option, 500, "Internal Server Error", req->sequenceNumber, {});
-      return;
-    }
-
-    respond(sock, session, &option, 200, "OK", req->sequenceNumber, {});
+    start_session();
   }
 
   /**

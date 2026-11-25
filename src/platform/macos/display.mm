@@ -63,6 +63,60 @@ namespace platf {
     }
 
     /**
+     * @brief Configure capture dimensions for regular or cropped VideoToolbox streams.
+     * @tparam Capture ScreenCaptureKit or AVFoundation capture controller.
+     * @param display Display geometry, already initialized in logical coordinates.
+     * @param capture Controller whose initial dimensions are full-density pixels.
+     * @param device_type Selected encode device type.
+     * @param config Session video configuration.
+     * @return True when the crop source uses 1× capture.
+     */
+    template<typename Capture>
+    bool configure_capture(display_t &display, Capture *capture, mem_type_e device_type, const video::config_t &config) {
+      display.width = capture.frameWidth;
+      display.height = capture.frameHeight;
+      if (device_type != mem_type_e::videotoolbox) {
+        return false;
+      }
+
+      capture.pixelFormat = videotoolbox_pixel_format(config);
+      if (!config.viewport_crop) {
+        [capture setFrameWidth:config.width frameHeight:config.height];
+        return false;
+      }
+      if (!config.viewport_crop->settings.macos_1x) {
+        return false;
+      }
+
+      const auto [width, height] = display_helpers::logical_capture_size({display.width, display.height}, {display.logical_width, display.logical_height});
+      if (width == display.width && height == display.height) {
+        return false;
+      }
+      BOOST_LOG(info) << "macOS viewport capture 1x: "sv << display.width << 'x' << display.height << " -> "sv << width << 'x' << height;
+      [capture setFrameWidth:width frameHeight:height];
+      display.width = width;
+      display.height = height;
+      return true;
+    }
+
+    /**
+     * @brief Locate the host cursor in the selected display's native capture pixels.
+     * @param display_id Selected CoreGraphics display.
+     * @param width Capture width, including the Retina scale.
+     * @param height Capture height, including the Retina scale.
+     * @return A monitor-local anchor when the cursor is on the selected display.
+     */
+    std::optional<std::pair<int, int>> viewport_cursor(CGDirectDisplayID display_id, int width, int height) {
+      auto event = CGEventCreate(nullptr);
+      if (!event) {
+        return std::nullopt;
+      }
+      const auto cursor = CGEventGetLocation(event);
+      CFRelease(event);
+      return display_helpers::cursor_anchor(CGDisplayBounds(display_id), cursor, width, height);
+    }
+
+    /**
      * @brief Derive a steady_clock capture timestamp from a sample buffer's presentation timestamp.
      *
      * The PTS is on the mach host clock, so back-dating steady_clock::now() by the frame's age on
@@ -398,6 +452,9 @@ namespace platf {
         },
         [capture](int pixel_format) {
           capture.pixelFormat = pixel_format;
+        },
+        [id = display_id](int width, int height) {
+          return viewport_cursor(id, width, height);
         }
       );
     }
@@ -472,6 +529,9 @@ namespace platf {
         },
         [capture](int pixel_format) {
           capture.pixelFormat = pixel_format;
+        },
+        [id = display_id](int width, int height) {
+          return viewport_cursor(id, width, height);
         }
       );
     }
@@ -549,15 +609,8 @@ namespace platf {
         display->sc_capture = [[SCCapture alloc] initWithDisplay:display_id frameRate:config.framerate];
 
         if (display->sc_capture) {
-          display->width = display->sc_capture.frameWidth;
-          display->height = display->sc_capture.frameHeight;
           display_helpers::init_display_geometry(*display, display_id);
-
-          if (hwdevice_type == platf::mem_type_e::videotoolbox) {
-            const auto pixel_format {videotoolbox_pixel_format(config)};
-            [display->sc_capture setFrameWidth:config.width frameHeight:config.height];
-            display->sc_capture.pixelFormat = pixel_format;
-          }
+          display->sc_capture.usesNominalResolution = configure_capture(*display, display->sc_capture, hwdevice_type, config);
 
           return display;
         }
@@ -580,14 +633,7 @@ namespace platf {
       return nullptr;
     }
 
-    display->width = display->av_capture.frameWidth;
-    display->height = display->av_capture.frameHeight;
-
-    if (hwdevice_type == platf::mem_type_e::videotoolbox) {
-      const auto pixel_format {videotoolbox_pixel_format(config)};
-      [display->av_capture setFrameWidth:config.width frameHeight:config.height];
-      display->av_capture.pixelFormat = pixel_format;
-    }
+    configure_capture(*display, display->av_capture, hwdevice_type, config);
 
     return display;
   }

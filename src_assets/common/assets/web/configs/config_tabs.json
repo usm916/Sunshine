@@ -74,6 +74,7 @@
       "cursor_focus_background_loop_ms": 0,
       "adaptive_bitrate": "disabled",
       "viewport_crop": "disabled",
+      "viewport_crop_macos_1x": "disabled",
       "viewport_crop_deadzone_width": 20,
       "viewport_crop_deadzone_height": 20,
             "viewport_crop_monitor_switch": "disabled",
