@@ -29,6 +29,32 @@ const loopSeconds = computed({
             default="false"
   />
   <Checkbox class="mb-3"
+            id="cursor_focus_qp"
+            locale-prefix="config"
+            v-model="config.cursor_focus_qp"
+            default="true"
+  />
+  <div v-if="config.cursor_focus_qp === 'enabled'" class="mb-3">
+    <div class="row">
+      <div class="col">
+        <label for="cursor_focus_qp_enter" class="form-label">{{ $t('config.cursor_focus_qp_enter') }}</label>
+        <input id="cursor_focus_qp_enter" type="number" min="1" max="51" class="form-control"
+               v-model.number="config.cursor_focus_qp_enter" :disabled="config.cursor_focus !== 'enabled'" />
+      </div>
+      <div class="col">
+        <label for="cursor_focus_qp_exit" class="form-label">{{ $t('config.cursor_focus_qp_exit') }}</label>
+        <input id="cursor_focus_qp_exit" type="number" min="0" :max="Math.min(50, config.cursor_focus_qp_enter - 1)" class="form-control"
+               v-model.number="config.cursor_focus_qp_exit" :disabled="config.cursor_focus !== 'enabled'" />
+      </div>
+      <div class="col">
+        <label for="cursor_focus_qp_background_scale" class="form-label">{{ $t('config.cursor_focus_qp_background_scale') }}</label>
+        <input id="cursor_focus_qp_background_scale" type="number" min="2" max="16" class="form-control"
+               v-model.number="config.cursor_focus_qp_background_scale" :disabled="config.cursor_focus !== 'enabled'" />
+      </div>
+    </div>
+    <div class="form-text">{{ $t('config.cursor_focus_qp_threshold_desc') }}</div>
+  </div>
+  <Checkbox class="mb-3"
             id="cursor_focus_follow_text"
             locale-prefix="config"
             v-model="config.cursor_focus_follow_text"

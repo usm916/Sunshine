@@ -4,6 +4,14 @@ Windowsホストを中心に、接続中の配信範囲変更、クリップボ�
 
 本流: [LizardByte/Sunshine](https://github.com/LizardByte/Sunshine)
 
+## Windowsカスタム版の公開状況（2026-12-01）
+
+最新のWindows追加機能はこの`codex/windows-viewport-pointer-20261201`にまとめた。[Sunshine／Moonlightの共有状況と検証範囲](docs/custom/windows-custom-status-20261201.md)を入口にする。クライアントは[Moonlight QtのPCフォルダ・別プロセス版](https://github.com/usm916/moonlight-qt/tree/codex/host-folders)。
+
+既存の低帯域・QP回復・矩形詳細領域・診断を維持し、[Windowsクロップ絶対座標の取り込み](docs/custom/viewport-pointer-windows.md)を追加した。MSYS2 UCRT64でRelease本体・Web UIをビルドし、対象44件を含む回帰402件が成功。新しい`viewportPointer`拡張のホスト側は実装済みだが、手元のWindows Moonlight Qt側は未対応であり、対応クライアントによる実配信確認は残る。常用サービスの自動差し替えは行っていない。
+
+`master`、`custom/main`、macOSブランチは今回の公開で変更しない。以下の日付付きの資料は各作業時点の履歴として参照する。
+
 ## Macで開発を始める（2026-10-19）
 
 [Mac開発・PC間共有の引き継ぎ](docs/custom/mac-development.md)を入口にする。GitHubの `usm916/Sunshine` と `usm916/moonlight-qt` の `custom/main` が共有元。ホスト／クライアントで共通通信ライブラリの固定コミットを揃える。Mac版のコンパイル・実接続は未確認であり、最初はMac版MoonlightからTANのWindowsホストへ接続する。

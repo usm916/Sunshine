@@ -29,9 +29,10 @@ namespace platf::dxgi {
      * @brief Run the production D3D converter on a synthetic grayscale image and read two panned frames.
      * @param first Initial committed native-pixel crop.
      * @param second Crop used for the second conversion with unchanged output geometry.
+     * @param metadata Optional snapshots from each actual converter submission.
      * @return Concatenated packed AYUV frames, or an empty vector on initialization failure.
      */
-    std::vector<std::uint8_t> convert_viewport_frames(const ::video::viewport::frame_t &first, const ::video::viewport::frame_t &second);
+    std::vector<std::uint8_t> convert_viewport_frames(const ::video::viewport::frame_t &first, const ::video::viewport::frame_t &second, std::vector<SS_VIEWPORT_FRAME> *metadata = nullptr);
   }  // namespace testing
 #endif
 }  // namespace platf::dxgi

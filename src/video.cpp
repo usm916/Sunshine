@@ -36,6 +36,7 @@ extern "C" {
 #include "sync.h"
 #include "video.h"
 #include "video_monitor_switch.h"
+#include "video_qp_focus.h"
 
 #ifdef _WIN32
   #include "platform/windows/monitor_switch.h"
@@ -563,6 +564,7 @@ namespace video {
       replacements = std::move(other.replacements);
       sps = std::move(other.sps);
       vps = std::move(other.vps);
+      viewport_frames = std::move(other.viewport_frames);
 
       inject = other.inject;
 
@@ -625,6 +627,7 @@ namespace video {
 
     // inject sps/vps data into idr pictures
     int inject;  ///< Number of upcoming IDR frames that should receive rewritten parameter sets.
+    viewport::frame_queue_t viewport_frames;  ///< In-flight FFmpeg crop metadata keyed by packet PTS.
   };
 
   /**
@@ -632,13 +635,19 @@ namespace video {
    */
   class nvenc_encode_session_t: public encode_session_t {
   public:
+    viewport::frame_queue_t viewport_frames;  ///< In-flight native encoder crop metadata keyed by returned index.
+
     /**
      * @brief Initialize an NVENC encode session and take ownership of its device.
      *
      * @param encode_device Encode device.
+     * @param configured Saved focus settings, including QP thresholds.
+     * @param client_config Initial session geometry and codec.
      */
-    nvenc_encode_session_t(std::unique_ptr<platf::nvenc_encode_device_t> encode_device):
-        device(std::move(encode_device)) {
+    nvenc_encode_session_t(std::unique_ptr<platf::nvenc_encode_device_t> encode_device, cursor_focus::settings_t configured, const config_t &client_config):
+        device(std::move(encode_device)),
+        quality_focus(std::move(configured), client_config.videoFormat),
+        base_focus(client_config.cursor_focus) {
     }
 
     /**
@@ -651,7 +660,11 @@ namespace video {
       if (!device) {
         return -1;
       }
-      return device->convert(img);
+      const auto status = device->convert(img);
+      if (status == 0) {
+        focus_refresh_pending = false;
+      }
+      return status;
     }
 
     /**
@@ -675,7 +688,29 @@ namespace video {
      * @param settings Current session focus settings.
      */
     void set_cursor_focus(const cursor_focus::settings_t &settings) override {
-      device->set_cursor_focus(settings);
+      const bool external_owned = base_focus.enabled || settings.enabled;
+      base_focus = settings;
+      if (external_owned) {
+        quality_focus.reset();
+      }
+      focus_refresh_pending = true;
+      device->set_cursor_focus(quality_focus.focus_settings(base_focus));
+    }
+
+    /**
+     * @brief Reconvert static captures while a detail rectangle or presentation change needs it.
+     * @return Whether the current state requires a conversion without a new capture.
+     */
+    bool needs_cursor_focus_refresh() const override {
+      return quality_focus.phase() != qp_focus::phase_e::normal || focus_refresh_pending;
+    }
+
+    /**
+     * @brief Retain the most recent capture for a future QP-driven presentation change.
+     * @return Whether QP focus is enabled for this codec and platform.
+     */
+    bool quality_focus_available() const {
+      return quality_focus.enabled();
     }
 
     bitrate_reconfigure_result_t reconfigure_bitrate(std::uint32_t target_kbps) override {
@@ -733,11 +768,28 @@ namespace video {
 
       auto result = device->nvenc->encode_frame(frame_index, force_idr);
       force_idr = false;
+      if (!result.data.empty() && result.quality && quality_focus.enabled()) {
+        const auto previous = quality_focus.phase();
+        quality_focus.observe(*result.quality, std::chrono::steady_clock::now(), base_focus.enabled);
+        if (previous != quality_focus.phase()) {
+          focus_refresh_pending = true;
+          device->set_cursor_focus(quality_focus.focus_settings(base_focus));
+          BOOST_LOG(info) << "qp_focus phase=" << qp_focus::phase_name(quality_focus.phase())
+                          << " qp=" << result.quality->non_idr.mean_qp()
+                          << " enter=" << quality_focus.enter_qp() << " exit=" << quality_focus.exit_qp()
+                          << " background_scale=" << quality_focus.focus_settings(base_focus).background_scale
+                          << " codec_id=" << quality_focus.codec()
+                          << " reason=" << quality_focus.transition_reason();
+        }
+      }
       return result;
     }
 
   private:
     std::unique_ptr<platf::nvenc_encode_device_t> device;
+    qp_focus::controller_t quality_focus;  ///< Encoder-thread QP policy, independent of transport adaptation.
+    cursor_focus::settings_t base_focus;  ///< Last requested manual or low-bandwidth focus policy.
+    bool focus_refresh_pending = false;  ///< Reconvert the last capture once after a focus transition.
     bool force_idr = false;
   };
 
@@ -2019,11 +2071,13 @@ namespace video {
    * @param packets Output queue that receives encoded packets.
    * @param channel_data Platform or protocol state attached to each packet.
    * @param frame_timestamp Capture timestamp associated with the encoded frame.
+   * @param viewport_frame Geometry captured with the submitted conversion.
    * @return 0 when packets are queued; nonzero when encoding or packetization fails.
    */
-  int encode_avcodec(int64_t frame_nr, avcodec_encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, void *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp) {
+  int encode_avcodec(int64_t frame_nr, avcodec_encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, void *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp, const SS_VIEWPORT_FRAME &viewport_frame) {
     auto &frame = session.device->frame;
     frame->pts = frame_nr;
+    session.viewport_frames.remember(frame_nr, viewport_frame);
 
     auto &ctx = session.avcodec_ctx;
 
@@ -2087,6 +2141,7 @@ namespace video {
         packet->frame_timestamp = frame_timestamp;
       }
 
+      packet->viewport_frame = session.viewport_frames.take(av_packet->pts);
       packet->replacements = &session.replacements;
       packet->channel_data = channel_data;
       packets->raise(std::move(packet));
@@ -2103,9 +2158,11 @@ namespace video {
    * @param packets Output queue that receives the encoded packet.
    * @param channel_data Platform or protocol state attached to the packet.
    * @param frame_timestamp Capture timestamp associated with the encoded frame.
+   * @param viewport_frame Geometry captured with the submitted conversion.
    * @return 0 when packets are queued; nonzero when NVENC encoding fails.
    */
-  int encode_nvenc(int64_t frame_nr, nvenc_encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, void *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp) {
+  int encode_nvenc(int64_t frame_nr, nvenc_encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, void *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp, const SS_VIEWPORT_FRAME &viewport_frame) {
+    session.viewport_frames.remember(frame_nr, viewport_frame);
     auto encoded_frame = session.encode_frame(frame_nr);
     if (encoded_frame.data.empty()) {
       BOOST_LOG(error) << "NvENC returned empty packet";
@@ -2120,6 +2177,7 @@ namespace video {
     packet->channel_data = channel_data;
     packet->after_ref_frame_invalidation = encoded_frame.after_ref_frame_invalidation;
     packet->frame_timestamp = frame_timestamp;
+    packet->viewport_frame = session.viewport_frames.take(encoded_frame.frame_index);
     packets->raise(std::move(packet));
 
     return 0;
@@ -2133,13 +2191,15 @@ namespace video {
    * @param packets Packets queued or emitted by the stream.
    * @param channel_data Channel data.
    * @param frame_timestamp Frame timestamp.
+   * @param viewport_crop Shared conversion state sampled before encoding this frame.
    * @return 0 when the frame is encoded and queued; nonzero on encoder failure.
    */
-  int encode(int64_t frame_nr, encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, void *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp) {
+  int encode(int64_t frame_nr, encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, void *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp, const std::shared_ptr<viewport::state_t> &viewport_crop) {
+    const auto viewport_frame = viewport_crop ? viewport_crop->pointer_frame() : SS_VIEWPORT_FRAME {};
     if (auto avcodec_session = dynamic_cast<avcodec_encode_session_t *>(&session)) {
-      return encode_avcodec(frame_nr, *avcodec_session, packets, channel_data, frame_timestamp);
+      return encode_avcodec(frame_nr, *avcodec_session, packets, channel_data, frame_timestamp, viewport_frame);
     } else if (auto nvenc_session = dynamic_cast<nvenc_encode_session_t *>(&session)) {
-      return encode_nvenc(frame_nr, *nvenc_session, packets, channel_data, frame_timestamp);
+      return encode_nvenc(frame_nr, *nvenc_session, packets, channel_data, frame_timestamp, viewport_frame);
     }
 
     return -1;
@@ -2561,7 +2621,11 @@ namespace video {
       return nullptr;
     }
 
-    return std::make_unique<nvenc_encode_session_t>(std::move(encode_device));
+    auto quality_settings = config::video.cursor_focus;
+#ifndef _WIN32
+    quality_settings.qp_enabled = false;
+#endif
+    return std::make_unique<nvenc_encode_session_t>(std::move(encode_device), std::move(quality_settings), client_config);
   }
 
   /**
@@ -2660,6 +2724,8 @@ namespace video {
     low_bandwidth::frame_gate_t low_gate;
     const bool low_enabled = config.low_bandwidth.mode != "disabled";
     std::shared_ptr<platf::img_t> cursor_focus_image;  ///< Latest capture retained only for cursor focus refreshes on static scenes.
+    const auto *nvenc_session = dynamic_cast<const nvenc_encode_session_t *>(session.get());
+    const bool retain_for_quality_focus = nvenc_session && nvenc_session->quality_focus_available();
 
     while (true) {
       if (low_enabled) {
@@ -2703,12 +2769,12 @@ namespace video {
             BOOST_LOG(error) << "Could not convert image"sv;
             return;
           }
-          if (config.cursor_focus.enabled || config.viewport_crop) {
+          if (config.cursor_focus.enabled || retain_for_quality_focus || config.viewport_crop) {
             cursor_focus_image = std::move(img);
           }
         } else if (!images->running()) {
           break;
-        } else if (cursor_focus_image && session->convert(*cursor_focus_image)) {
+        } else if (cursor_focus_image && (config.cursor_focus.enabled || session->needs_cursor_focus_refresh() || config.viewport_crop) && session->convert(*cursor_focus_image)) {
           BOOST_LOG(error) << "Could not refresh cursor focus on the last captured image"sv;
           return;
         }
@@ -2732,7 +2798,7 @@ namespace video {
         bitrate_result_events->raise(*result);
       }
 
-      if (encode(frame_nr++, *session, packets, channel_data, frame_timestamp)) {
+      if (encode(frame_nr++, *session, packets, channel_data, frame_timestamp, config.viewport_crop)) {
         BOOST_LOG(error) << "Could not encode video packet"sv;
         return;
       }
@@ -2801,7 +2867,8 @@ namespace video {
       scalar_tpcoords,
       display_env_logical_width,
       display_env_logical_height,
-      config.viewport_crop
+      config.viewport_crop,
+      config.viewport_crop ? config.viewport_crop->begin_display() : 0,
     };
   }
 
@@ -3028,7 +3095,7 @@ namespace video {
             ctx->idr_events->pop();
           }
 
-          if (img && (frame_captured || ctx->config.cursor_focus.enabled || ctx->config.viewport_crop) && pos->session->convert(*img)) {
+          if (img && (frame_captured || ctx->config.cursor_focus.enabled || pos->session->needs_cursor_focus_refresh() || ctx->config.viewport_crop) && pos->session->convert(*img)) {
             BOOST_LOG(error) << "Could not convert image"sv;
             ctx->shutdown_event->raise(true);
 
@@ -3040,7 +3107,7 @@ namespace video {
             frame_timestamp = img->frame_timestamp;
           }
 
-          if (encode(ctx->frame_nr++, *pos->session, ctx->packets, ctx->channel_data, frame_timestamp)) {
+          if (encode(ctx->frame_nr++, *pos->session, ctx->packets, ctx->channel_data, frame_timestamp, ctx->config.viewport_crop)) {
             BOOST_LOG(error) << "Could not encode video packet"sv;
             ctx->shutdown_event->raise(true);
 
@@ -3288,7 +3355,7 @@ namespace video {
 
     auto packets = mail::man->queue<packet_t>(mail::video_packets);
     while (!packets->peek()) {
-      if (encode(1, *session, packets, nullptr, {})) {
+      if (encode(1, *session, packets, nullptr, {}, {})) {
         return -1;
       }
     }

@@ -4,15 +4,58 @@
  */
 #pragma once
 
+#include "compat/viewport_pointer.h"
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <mutex>
 #include <optional>
 #include <unordered_set>
 #include <utility>
 
 namespace video::viewport {
+  /**
+   * @brief Retain crop metadata until the packet for that encoder frame is returned.
+   */
+  class frame_queue_t {
+  public:
+    /**
+     * @brief Record active crop geometry before sending a frame to an encoder.
+     * @param pts Frame PTS or native encoder frame index.
+     * @param frame Immutable geometry from the submitted conversion.
+     */
+    void remember(std::int64_t pts, const SS_VIEWPORT_FRAME &frame) {
+      if (frame.displayId != 0) {
+        frames.emplace_back(pts, frame);
+        if (frames.size() > 128) {
+          frames.pop_front();
+        }
+      }
+    }
+
+    /**
+     * @brief Consume geometry for the encoded packet, never the newest unrelated crop.
+     * @param pts Returned packet PTS or native encoder frame index.
+     * @return Matching geometry or an empty frame if no matching submission remains.
+     */
+    SS_VIEWPORT_FRAME take(std::int64_t pts) {
+      const auto found = std::find_if(frames.begin(), frames.end(), [pts](const auto &entry) {
+        return entry.first == pts;
+      });
+      if (found == frames.end()) {
+        return {};
+      }
+      const auto result = found->second;
+      frames.erase(found);
+      return result;
+    }
+
+  private:
+    std::deque<std::pair<std::int64_t, SS_VIEWPORT_FRAME>> frames;  ///< Bounded in-flight frame metadata.
+  };
+
   /**
    * @brief Optional crop policy independent of background simplification.
    */
@@ -205,12 +248,66 @@ namespace video::viewport {
   }
 
   /**
+   * @brief Validate a monitor-local pointer against the current capture.
+   * @param frame Current source geometry.
+   * @param display_id Generation published alongside the current input port.
+   * @param requested_display Generation received from the client.
+   * @param x Monitor-local physical X.
+   * @param y Monitor-local physical Y.
+   * @return Whether the pointer can be sent to this input port.
+   */
+  inline bool accepts_pointer(const frame_t &frame, std::uint32_t display_id, std::uint32_t requested_display, int x, int y) {
+    return frame.active && display_id != 0 && display_id == requested_display &&
+           x >= 0 && x < frame.source_width && y >= 0 && y < frame.source_height;
+  }
+
+  /**
    * @brief Shared viewport and direct-contact state; each connection owns its own instance.
    */
   struct state_t {
     settings_t settings;  ///< Immutable session policy.
     std::mutex mutex;  ///< Serializes frame submission and direct-input coordinate snapshots.
     frame_t frame;  ///< Last submitted source rectangle; protected by mutex.
+    std::optional<std::pair<int, int>> cursor;  ///< Monitor-local host pointer for the last conversion.
+    std::uint32_t display_id = 0;  ///< Capture generation, protected by mutex.
+
+    /**
+     * @brief Invalidate coordinates from the prior capture before publishing a new input port.
+     * @return The input port's new generation.
+     */
+    std::uint32_t begin_display() {
+      const std::lock_guard lock(mutex);
+      frame = {};
+      cursor.reset();
+      if (++display_id == 0) {
+        ++display_id;
+      }
+      return display_id;
+    }
+
+    /**
+     * @brief Copy metadata for the just-converted video frame.
+     * @return An active crop in wire range, or an empty frame on a full-monitor capture.
+     */
+    SS_VIEWPORT_FRAME pointer_frame() {
+      const std::lock_guard lock(mutex);
+      if (!frame.active || frame.source_width > UINT16_MAX || frame.source_height > UINT16_MAX) {
+        return {};
+      }
+      const bool cursor_known = cursor && accepts_pointer(frame, display_id, display_id, cursor->first, cursor->second);
+      return {
+        display_id,
+        static_cast<std::uint16_t>(frame.source_width),
+        static_cast<std::uint16_t>(frame.source_height),
+        static_cast<std::uint16_t>(frame.x),
+        static_cast<std::uint16_t>(frame.y),
+        static_cast<std::uint16_t>(frame.width),
+        static_cast<std::uint16_t>(frame.height),
+        static_cast<std::uint16_t>(cursor_known ? cursor->first : SS_VIEWPORT_CURSOR_UNKNOWN),
+        static_cast<std::uint16_t>(cursor_known ? cursor->second : SS_VIEWPORT_CURSOR_UNKNOWN),
+      };
+    }
+
     std::unordered_set<std::uint64_t> contacts;  ///< Pressed touch/pen contacts; protected by mutex.
 
     /**

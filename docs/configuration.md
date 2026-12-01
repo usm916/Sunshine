@@ -1605,6 +1605,74 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     </tr>
 </table>
 
+### cursor_focus_qp
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td>Enable live coarse-background focus when NVENC H.264/HEVC frame-average QP remains high for about two seconds. The master cursor_focus option must also be enabled. A sharp rectangle follows the existing pointer/text anchor; manual or low-bandwidth focus takes priority. Other encoders and AV1 are unchanged. Recovery is verified on a brief unfiltered interval, rather than inferred from filtered QP. Windows D3D11 only. Restart after changes. Web UI: Configuration → Audio/Video → Use a Sharp Rectangle during Sustained High QP.</td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td><code>enabled</code></td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td><code>cursor_focus_qp = enabled</code></td>
+    </tr>
+</table>
+
+### cursor_focus_qp_enter
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td>Entry threshold for sustained H.264/HEVC frame-average QP. Valid range 1–51; must be greater than cursor_focus_qp_exit. Evidence requires about two seconds of clean, unchanged-profile output, without IDR windows. QP does not measure available network bandwidth. Web UI: Configuration → Audio/Video → QP Entry Threshold.</td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td><code>40</code></td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td><code>cursor_focus_qp_enter = 40</code></td>
+    </tr>
+</table>
+
+### cursor_focus_qp_exit
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td>Recovery threshold for H.264/HEVC QP. Valid range 0–50; must be lower than cursor_focus_qp_enter. After at least ten seconds of coarse presentation and three seconds of low filtered QP, temporarily restore the original image, discard the first settling window, and require three low-QP seconds before release. Failed checks return to coarse presentation and back off to 20, 40, then 60 seconds. Accepted bitrate/FPS changes do not restart the monotonic hold or automatically fail recovery. Across changed or mixed profiles, every normal frame must meet the recovery threshold; IDR QP is excluded from recovery evidence. Web UI: Configuration → Audio/Video → QP Recovery Threshold.</td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td><code>32</code></td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td><code>cursor_focus_qp_exit = 32</code></td>
+    </tr>
+</table>
+
+### cursor_focus_qp_background_scale
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td>Live coarse-background cell size in visible output pixels during QP focus. Valid range 2–16. The default uses 2 × 2 cells; the configured sharp rectangle stays at original sampling detail. Background freezing, sweep refresh, bitrate changes and FPS reductions are not added by QP focus. Web UI: Configuration → Audio/Video → High-QP Background Cell Size.</td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td><code>2</code></td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td><code>cursor_focus_qp_background_scale = 2</code></td>
+    </tr>
+</table>
+
 ### cursor_focus_follow_text
 
 <table>

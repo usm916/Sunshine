@@ -1,0 +1,63 @@
+{
+  "date": "2026-12-01",
+  "build": "Release / Windows x64 / MSYS2 UCRT64 GCC 16.2.0 / CMake 4.4.4 / Ninja 1.13.2",
+  "base_commit": "ee879e413c5f1129f5908675b7966b469dc42257",
+  "viewport_source_commit": "760025f5053709ffc74da7ba1a789c4c55519be0",
+  "client_source_commit": "e606e0a809616cf8f12c98ab26f73e1ed9f9777f",
+  "common_commit": "ae67fe009386d536569fecc34ba156d581309b54",
+  "targeted_tests": {
+    "passed": 44,
+    "failed": 0,
+    "skipped": 0,
+    "suites": 6
+  },
+  "regression_tests": {
+    "passed": 402,
+    "failed": 0,
+    "skipped": 0,
+    "suites": 61,
+    "includes_targeted_tests": true
+  },
+  "web_ui_build": "passed",
+  "web_tests": "not_rerun_for_this_snapshot",
+  "wire_c11": "passed",
+  "clipboard_protocol": "passed",
+  "d3d11": {
+    "backend": "WARP / production converter",
+    "source": [
+      3840,
+      2160
+    ],
+    "output": [
+      2560,
+      1440
+    ],
+    "four_section_round_trip_and_frame_metadata": "passed",
+    "actual_remote_display": "not_tested"
+  },
+  "fake_input": {
+    "monitor_coordinate_moves_and_click_positions": "passed",
+    "invalid_packets_stale_display_and_disabled_mouse": "passed"
+  },
+  "changed_line_coverage": {
+    "executed": 151,
+    "total": 176,
+    "scope": "Formal test target; fresh gcov counters; compared with the original Windows worktree including pre-existing customizations.",
+    "unexecuted_paths": [
+      "RTSP handlers",
+      "authenticated control receive loop and packet sender",
+      "actual FFmpeg/NVENC encode paths"
+    ]
+  },
+  "verified_build_exe_sha256": "f64e04b7b73bd06992d7a7252c37be0f38151fa613ec24d817b454b6a78fd52a",
+  "settings_auth_pairing_unchanged": true,
+  "protected_runtime_files_checked": 5,
+  "production_service_replaced": false,
+  "real_stream_validation": "not_run_no_compatible_available_client",
+  "available_client": {
+    "product_version": "6.2.0.0",
+    "viewport_pointer": "not_implemented",
+    "verified_distribution_exe_sha256": "cccb6d2a6d01f4000c12e573ba7f0b27204f9f9849eaf2d395ac893a6b72d384"
+  },
+  "macos": "not_verified_by_this_windows_snapshot"
+}

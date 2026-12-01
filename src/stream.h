@@ -47,6 +47,8 @@ namespace stream {
 
     uint32_t encryptionFlagsEnabled;  ///< Bitmask of GameStream encryption features enabled for the session.
 
+    bool viewport_pointer = false;  ///< Client opted into frame-synchronized monitor-local pointer input.
+
     std::optional<int> gcmap;  ///< Optional game-controller mapping override from the launch request.
   };
 

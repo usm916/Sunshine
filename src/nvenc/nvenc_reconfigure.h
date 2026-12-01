@@ -10,6 +10,7 @@
 
 // local includes
 #include "nvenc_sdk.h"
+#include "quality_diagnostics.h"
 #include "src/video.h"
 
 namespace NVENC_NAMESPACE {
@@ -55,6 +56,14 @@ namespace NVENC_NAMESPACE {
       const apply_function_t &apply,
       std::uint32_t fps = 0
     );
+
+    /**
+     * @brief Read the last accepted payload bitrate and frame rate for diagnostic correlation.
+     * @return Accepted context; rejected updates never appear in this snapshot.
+     */
+    ::nvenc::quality_diagnostics::rate_t diagnostic_rate() const {
+      return {encode_config_.rcParams.averageBitRate / 1000, init_params_.frameRateNum, init_params_.frameRateDen};
+    }
 
   private:
     bool supported_ = false;  ///< Whether the active driver supports dynamic bitrate changes.

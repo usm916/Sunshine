@@ -2,15 +2,12 @@
  * @file src/input.cpp
  * @brief Definitions for gamepad, keyboard, and mouse input handling.
  */
+#include "compat/moonlight.h"
 #include "src/platform/clipboard_binding.h"
 #include "src/platform/clipboard_policy.h"
 
 #include <cstddef>
 #include <cstdint>
-extern "C" {
-#include <moonlight-common-c/src/Input.h>
-#include <moonlight-common-c/src/Limelight.h>
-}
 
 // standard includes
 #include <algorithm>
@@ -704,6 +701,8 @@ namespace input {
       case MOUSE_MOVE_ABS_MAGIC:
         print((PNV_ABS_MOUSE_MOVE_PACKET) payload);
         break;
+      case SS_VIEWPORT_POINTER_MAGIC:
+        break;
       case MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5:
       case MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5:
         print((PNV_MOUSE_BUTTON_PACKET) payload);
@@ -803,6 +802,19 @@ namespace input {
   }
 
   /**
+   * @brief Scale monitor-local physical coordinates for the platform pointer backend.
+   * @param port Stream input port.
+   * @param crop Physical source geometry.
+   * @param point Monitor-local physical coordinates.
+   * @return Global coordinates in the platform input environment.
+   */
+  std::pair<float, float> monitor_pointer_position(const touch_port_t &port, const video::viewport::frame_t &crop, std::pair<float, float> point) {
+    const float scale_x = port.logical_width > 0 ? static_cast<float>(port.logical_width) / crop.source_width : 1.0f / port.scalar_tpcoords;
+    const float scale_y = port.logical_height > 0 ? static_cast<float>(port.logical_height) / crop.source_height : 1.0f / port.scalar_tpcoords;
+    return {port.offset_x + point.first * scale_x, port.offset_y + point.second * scale_y};
+  }
+
+  /**
    * @brief Converts client coordinates on the specified surface into screen coordinates.
    * @param input The input context.
    * @param val The cartesian coordinate pair to convert.
@@ -821,7 +833,7 @@ namespace input {
       const auto crop = touch_port.viewport_crop->snapshot();
       if (crop.active) {
         const auto point = video::viewport::map_point(crop, val.first * crop.output_width / size.first, val.second * crop.output_height / size.second);
-        return std::pair {touch_port.offset_x + point.first / touch_port.scalar_tpcoords, touch_port.offset_y + point.second / touch_port.scalar_tpcoords};
+        return monitor_pointer_position(touch_port, crop, point);
       }
     }
 
@@ -932,6 +944,39 @@ namespace input {
     auto &touch_port = input->touch_port;
 
     platf::abs_mouse(platf_input, platform_touch_port(touch_port), tpcoords->first, tpcoords->second);
+  }
+
+  /**
+   * @brief Move the pointer to a physical pixel on the whole captured monitor.
+   * @param input Stream input state.
+   * @param packet Validated viewport pointer packet.
+   */
+  void passthrough(std::shared_ptr<input_t> &input, const ss_viewport_pointer_packet_t *packet) {
+    if (!config::input.mouse) {
+      return;
+    }
+
+    refresh_touch_port(input);
+    const auto &port = input->touch_port;
+    const auto &crop = port.viewport_crop;
+    if (!port || !crop) {
+      return;
+    }
+
+    const auto *pos = packet->position;
+    const auto display_id = (static_cast<std::uint32_t>(pos[0]) << 24) | (static_cast<std::uint32_t>(pos[1]) << 16) | (pos[2] << 8) | pos[3];
+    const int x = (pos[4] << 8) | pos[5];
+    const int y = (pos[6] << 8) | pos[7];
+    const std::lock_guard lock(crop->mutex);
+    if (crop->display_id != port.viewport_display_id || !video::viewport::accepts_pointer(crop->frame, port.viewport_display_id, display_id, x, y)) {
+      return;
+    }
+
+    if (input->mouse_left_button_timeout == DISABLE_LEFT_BUTTON_DELAY) {
+      input->mouse_left_button_timeout = ENABLE_LEFT_BUTTON_DELAY;
+    }
+    const auto [host_x, host_y] = monitor_pointer_position(port, crop->frame, {static_cast<float>(x), static_cast<float>(y)});
+    platf::abs_mouse(platf_input, platform_touch_port(port), host_x, host_y);
   }
 
   /**
@@ -1432,8 +1477,10 @@ namespace input {
    */
   std::optional<platf::touch_port_t> monitor_touch_port(const input::touch_port_t &touch_port, std::pair<float, float> &coords) {
     const auto crop = touch_port.viewport_crop ? touch_port.viewport_crop->snapshot() : video::viewport::frame_t {};
-    const float monitor_logical_w = crop.active ? crop.source_width / touch_port.scalar_tpcoords : (touch_port.width * touch_port.scalar_inv) / touch_port.scalar_tpcoords;
-    const float monitor_logical_h = crop.active ? crop.source_height / touch_port.scalar_tpcoords : (touch_port.height * touch_port.scalar_inv) / touch_port.scalar_tpcoords;
+    const float full_width = (touch_port.width * touch_port.scalar_inv) / touch_port.scalar_tpcoords;
+    const float full_height = (touch_port.height * touch_port.scalar_inv) / touch_port.scalar_tpcoords;
+    const float monitor_logical_w = !crop.active ? full_width : (touch_port.logical_width > 0 ? touch_port.logical_width : crop.source_width / touch_port.scalar_tpcoords);
+    const float monitor_logical_h = !crop.active ? full_height : (touch_port.logical_height > 0 ? touch_port.logical_height : crop.source_height / touch_port.scalar_tpcoords);
     if (monitor_logical_w <= 0.0f || monitor_logical_h <= 0.0f) {
       BOOST_LOG(warning) << "Ignoring touch/pen input due to invalid logical touch dimensions"sv;
       return std::nullopt;
@@ -1825,6 +1872,9 @@ namespace input {
         return validate_fixed_input_packet<NV_REL_MOUSE_MOVE_PACKET>(packet, declared_size);
       case MOUSE_MOVE_ABS_MAGIC:
         return validate_fixed_input_packet<NV_ABS_MOUSE_MOVE_PACKET>(packet, declared_size);
+      case SS_VIEWPORT_POINTER_MAGIC:
+        return packet.size() == sizeof(ss_viewport_pointer_packet_t) &&
+               validate_fixed_input_packet<ss_viewport_pointer_packet_t>(packet, declared_size);
       case MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5:
       case MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5:
         return validate_fixed_input_packet<NV_MOUSE_BUTTON_PACKET>(packet, declared_size);
@@ -2121,6 +2171,16 @@ namespace input {
         return batch((PNV_REL_MOUSE_MOVE_PACKET) dest, (PNV_REL_MOUSE_MOVE_PACKET) src);
       case MOUSE_MOVE_ABS_MAGIC:
         return batch((PNV_ABS_MOUSE_MOVE_PACKET) dest, (PNV_ABS_MOUSE_MOVE_PACKET) src);
+      case SS_VIEWPORT_POINTER_MAGIC:
+        {
+          auto *older = reinterpret_cast<ss_viewport_pointer_packet_t *>(dest);
+          const auto *newer = reinterpret_cast<const ss_viewport_pointer_packet_t *>(src);
+          if (std::memcmp(older->position, newer->position, 4) != 0) {
+            return batch_result_e::terminate_batch;
+          }
+          *older = *newer;
+          return batch_result_e::batched;
+        }
       case SCROLL_MAGIC_GEN5:
         return batch((PNV_SCROLL_PACKET) dest, (PNV_SCROLL_PACKET) src);
       case SS_HSCROLL_MAGIC:
@@ -2227,6 +2287,9 @@ namespace input {
         break;
       case MOUSE_MOVE_ABS_MAGIC:
         passthrough(input, (PNV_ABS_MOUSE_MOVE_PACKET) payload);
+        break;
+      case SS_VIEWPORT_POINTER_MAGIC:
+        passthrough(input, reinterpret_cast<const ss_viewport_pointer_packet_t *>(payload));
         break;
       case MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5:
       case MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5:

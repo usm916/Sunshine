@@ -25,6 +25,7 @@ extern "C" {
 }
 
 // local includes
+#include "src/compat/moonlight.h"
 #include "src/config.h"
 #include "src/input.h"
 #include "src/platform/virtualhid_input.h"
@@ -563,4 +564,173 @@ TEST_F(InputGamepadSessionTest, DirectCropContactsNormalizeToFullMonitorAndReset
   EXPECT_TRUE(input::testing::map_direct_pointer(stream_input, false, LI_TOUCH_EVENT_DOWN, 3));
   input::testing::reset_session_inputs(stream_input);
   EXPECT_TRUE(port.viewport_crop->contacts.empty());
+}
+
+TEST(InputPacketValidationTest, ViewportPointerRequiresExactPacketSize) {
+  constexpr auto size = 16;
+  EXPECT_TRUE(input::testing::is_valid_input_packet(make_input_packet(SS_VIEWPORT_POINTER_MAGIC, size - 4, size)));
+  EXPECT_FALSE(input::testing::is_valid_input_packet(make_input_packet(SS_VIEWPORT_POINTER_MAGIC, size - 5, size)));
+  EXPECT_FALSE(input::testing::is_valid_input_packet(make_input_packet(SS_VIEWPORT_POINTER_MAGIC, size - 4, size - 1)));
+  EXPECT_FALSE(input::testing::is_valid_input_packet(make_input_packet(SS_VIEWPORT_POINTER_MAGIC, size - 4, size + 1)));
+}
+
+TEST_F(InputGamepadSessionTest, CropCoordinatesUseRetinaDisplayPointsAndMonitorOffset) {
+  auto session_mail = std::make_shared<safe::mail_raw_t>();
+  auto stream_input = input::alloc(session_mail, "retina-crop-client");
+  input::touch_port_t port {{-1920, 40, 1920, 1080, 1920, 1080}, 3840, 1080, 0, 0, 2.0f, 2.0f, 3840, 1080};
+  port.viewport_crop = std::make_shared<video::viewport::state_t>();
+  port.viewport_crop->frame = {960, 540, 1920, 1080, 3840, 2160, 1920, 1080, true};
+  session_mail->event<input::touch_port_t>(mail::touch_port)->raise(port);
+  EXPECT_EQ(input::testing::map_absolute_point(stream_input, 0, 0, 1920, 1080), (std::pair<float, float> {-1440, 310}));
+  EXPECT_EQ(input::testing::map_absolute_point(stream_input, 960, 540, 1920, 1080), (std::pair<float, float> {-960, 580}));
+  EXPECT_EQ(input::testing::map_direct_pointer(stream_input, false, LI_TOUCH_EVENT_DOWN, 1), (std::pair<float, float> {0.25f, 0.25f}));
+}
+
+TEST_F(InputGamepadSessionTest, ViewportPacketsMoveAcrossCropAndRejectAnOldDisplay) {
+  auto mail = std::make_shared<safe::mail_raw_t>();
+  auto stream_input = input::alloc(mail, "viewport-pointer-client");
+  ASSERT_NE(stream_input, nullptr);
+  input::testing::set_input_task_sink([](std::shared_ptr<input::input_t>) {
+  });
+
+  auto crop = std::make_shared<video::viewport::state_t>();
+  crop->settings.enabled = true;
+  const auto display_id = crop->begin_display();
+  crop->frame = video::viewport::track({}, crop->settings, 3840, 2160, 2560, 1440, {{0, 0}});
+  input::touch_port_t port {
+    {.offset_x = -1920, .offset_y = 0, .width = 2560, .height = 1440, .logical_width = 1920, .logical_height = 1080, .env_offset_x = -1920},
+    7680,
+    2160,
+    0,
+    0,
+    1.5F,
+    2.0F,
+    3840,
+    1080,
+    crop,
+    display_id,
+  };
+  mail->event<input::touch_port_t>(mail::touch_port)->raise(port);
+
+  const auto enqueue = [&](std::uint32_t id, std::uint16_t x, std::uint16_t y) {
+    constexpr auto packet_size = 16;
+    auto packet = make_input_packet(SS_VIEWPORT_POINTER_MAGIC, packet_size - 4, packet_size);
+    const auto encoded_display = util::endian::big(id);
+    const auto encoded_x = util::endian::big(x);
+    const auto encoded_y = util::endian::big(y);
+    std::memcpy(packet.data() + 8, &encoded_display, sizeof(encoded_display));
+    std::memcpy(packet.data() + 12, &encoded_x, sizeof(encoded_x));
+    std::memcpy(packet.data() + 14, &encoded_y, sizeof(encoded_y));
+    input::passthrough(stream_input, std::move(packet));
+  };
+  enqueue(display_id, 2580, 600);
+  enqueue(display_id, 2600, 700);
+  static_cast<void>(input::testing::process_queued_messages(stream_input));
+  ASSERT_NE(context().mouse, nullptr);
+  EXPECT_EQ(context().mouse->submit_count(), 1);
+  const auto before = context().mouse->last_submitted_event();
+  EXPECT_EQ(before.kind, lvh::MouseEventKind::absolute_motion);
+  EXPECT_FLOAT_EQ(before.absolute_x, 1300);
+  EXPECT_FLOAT_EQ(before.absolute_y, 350);
+
+  crop->frame = video::viewport::track(crop->frame, crop->settings, 3840, 2160, 2560, 1440, {{2600, 700}});
+  ASSERT_EQ(crop->frame.x, 1280);
+  enqueue(display_id, 2600, 700);
+  static_cast<void>(input::testing::process_queued_messages(stream_input));
+  EXPECT_EQ(context().mouse->submit_count(), 2);
+  const auto after = context().mouse->last_submitted_event();
+  EXPECT_FLOAT_EQ(after.absolute_x, before.absolute_x);
+  EXPECT_FLOAT_EQ(after.absolute_y, before.absolute_y);
+
+  enqueue(display_id, 3840, 700);
+  static_cast<void>(input::testing::process_queued_messages(stream_input));
+  EXPECT_EQ(context().mouse->submit_count(), 2);
+
+  const auto new_display_id = crop->begin_display();
+  crop->frame = video::viewport::track({}, crop->settings, 3840, 2160, 2560, 1440, {{2600, 700}});
+  enqueue(display_id, 2600, 700);
+  static_cast<void>(input::testing::process_queued_messages(stream_input));
+  EXPECT_EQ(context().mouse->submit_count(), 2);
+  enqueue(new_display_id, 2700, 2160);
+  static_cast<void>(input::testing::process_queued_messages(stream_input));
+  EXPECT_EQ(context().mouse->submit_count(), 2);
+  port.viewport_display_id = new_display_id;
+  mail->event<input::touch_port_t>(mail::touch_port)->raise(port);
+  // New and obsolete display generations must never collapse into one batch.
+  enqueue(new_display_id, 2700, 800);
+  enqueue(display_id, 2600, 700);
+  static_cast<void>(input::testing::process_queued_messages(stream_input));
+  EXPECT_EQ(context().mouse->submit_count(), 3);
+  EXPECT_FLOAT_EQ(context().mouse->last_submitted_event().absolute_x, 1350);
+  EXPECT_FLOAT_EQ(context().mouse->last_submitted_event().absolute_y, 400);
+  config::input.mouse = false;
+  enqueue(new_display_id, 2800, 800);
+  static_cast<void>(input::testing::process_queued_messages(stream_input));
+  EXPECT_EQ(context().mouse->submit_count(), 3);
+  config::input.mouse = true;
+  port.viewport_crop.reset();
+  mail->event<input::touch_port_t>(mail::touch_port)->raise(port);
+  enqueue(new_display_id, 2800, 800);
+  static_cast<void>(input::testing::process_queued_messages(stream_input));
+  EXPECT_EQ(context().mouse->submit_count(), 3);
+  stream_input = input::alloc(std::make_shared<safe::mail_raw_t>(), "uninitialized-pointer-client");
+  enqueue(new_display_id, 2800, 800);
+  static_cast<void>(input::testing::process_queued_messages(stream_input));
+  EXPECT_EQ(context().mouse->submit_count(), 3);
+}
+
+TEST_F(InputGamepadSessionTest, ViewportClicksKeepMonitorCoordinatesAcrossEverySection) {
+  auto mail = std::make_shared<safe::mail_raw_t>();
+  auto stream_input = input::alloc(mail, "viewport-quadrant-client");
+  input::testing::set_input_task_sink([](std::shared_ptr<input::input_t>) {
+  });
+  auto crop = std::make_shared<video::viewport::state_t>();
+  crop->settings.enabled = true;
+  const auto display_id = crop->begin_display();
+  crop->frame = video::viewport::track({}, crop->settings, 3840, 2160, 2560, 1440, {{0, 0}});
+  input::touch_port_t port {{100, 50, 2560, 1440, 0, 0}, 5000, 3000, 0, 0, 1.5f, 1.0f, 0, 0, crop, display_id};
+  mail->event<input::touch_port_t>(mail::touch_port)->raise(port);
+  const auto move = [&](int x, int y) {
+    auto packet = make_input_packet(SS_VIEWPORT_POINTER_MAGIC, 12, 16);
+    const auto generation = util::endian::big(display_id);
+    const auto px = util::endian::big(static_cast<std::uint16_t>(x));
+    const auto py = util::endian::big(static_cast<std::uint16_t>(y));
+    std::memcpy(packet.data() + 8, &generation, sizeof(generation));
+    std::memcpy(packet.data() + 12, &px, sizeof(px));
+    std::memcpy(packet.data() + 14, &py, sizeof(py));
+    input::passthrough(stream_input, std::move(packet));
+  };
+  // Switching from relative input must restore the ordinary absolute-input button policy.
+  input::passthrough(stream_input, make_input_packet(MOUSE_MOVE_REL_MAGIC_GEN5, sizeof(NV_REL_MOUSE_MOVE_PACKET) - 4, sizeof(NV_REL_MOUSE_MOVE_PACKET)));
+  input::testing::process_queued_messages(stream_input);
+  int observed_clicks = 0;
+  std::pair<int, int> expected;
+  input::testing::set_input_packet_hook([&](std::uint32_t magic) {
+    if (magic == MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5) {
+      ASSERT_NE(context().mouse, nullptr);
+      const auto pointer = context().mouse->last_submitted_event();
+      EXPECT_EQ(pointer.kind, lvh::MouseEventKind::absolute_motion);
+      EXPECT_FLOAT_EQ(pointer.absolute_x, expected.first + 100);
+      EXPECT_FLOAT_EQ(pointer.absolute_y, expected.second + 50);
+      ++observed_clicks;
+    }
+  });
+  for (const auto &point : {std::pair {20, 20}, std::pair {3839, 20}, std::pair {3839, 2159}, std::pair {0, 2159}, std::pair {0, 0}, std::pair {0, 2159}, std::pair {3839, 2159}, std::pair {3839, 0}, std::pair {0, 0}}) {
+    move(point.first, point.second);
+    input::testing::process_queued_messages(stream_input);
+    const auto before = context().mouse->last_submitted_event();
+    crop->frame = video::viewport::track(crop->frame, crop->settings, 3840, 2160, 2560, 1440, point);
+    move(point.first, point.second);
+    expected = point;
+    for (const auto magic : {MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5, MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5}) {
+      auto click = make_input_packet(magic, sizeof(NV_MOUSE_BUTTON_PACKET) - 4, sizeof(NV_MOUSE_BUTTON_PACKET));
+      click[8] = 3;  // Right click avoids the legacy delayed left-release timer.
+      input::passthrough(stream_input, std::move(click));
+    }
+    input::testing::process_queued_messages(stream_input);
+    EXPECT_FLOAT_EQ(before.absolute_x, point.first + 100);
+    EXPECT_FLOAT_EQ(before.absolute_y, point.second + 50);
+    EXPECT_EQ(context().mouse->last_submitted_event().kind, lvh::MouseEventKind::button);
+  }
+  EXPECT_EQ(observed_clicks, 9);
 }

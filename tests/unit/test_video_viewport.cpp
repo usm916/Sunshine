@@ -2,10 +2,15 @@
  * @file tests/unit/test_video_viewport.cpp
  * @brief Viewport tracking, rotated texture bounds, and direct-input invariants.
  */
+// test includes
 #include "../tests_common.h"
 
+// standard includes
 #include <limits>
+
+// local includes
 #include <src/video_viewport.h>
+
 using namespace video::viewport;
 
 TEST(ViewportCropTest, DisabledInvalidEqualAndSmallerSourcesKeepWholeMonitor) {
@@ -232,4 +237,91 @@ TEST(ViewportCropTest, ContactTrackingKeepsMultipleFingersFrozenUntilAllAreRelea
   state.contact(1ULL << 32, true);
   state.contact(9, false, true);
   EXPECT_TRUE(state.contacts.empty());
+}
+
+TEST(ViewportCropTest, MonitorPointerCrossesCropEdgesWithoutAnOriginJump) {
+  const settings_t settings {true};
+  const auto left = track({}, settings, 3840, 2160, 2560, 1440, {{0, 0}});
+  EXPECT_EQ(left.x, 0);
+
+  constexpr int x = 2580;
+  constexpr int y = 500;
+  const auto right = track(left, settings, 3840, 2160, 2560, 1440, {{x, y}});
+  EXPECT_EQ(right.x, 1280);
+  EXPECT_TRUE(accepts_pointer(left, 1, 1, x, y));
+  EXPECT_TRUE(accepts_pointer(right, 1, 1, x, y));
+  EXPECT_EQ(map_point(right, x - right.x, y), (std::pair<float, float> {x, y}));
+  EXPECT_TRUE(accepts_pointer(right, 1, 1, 3839, 2159));
+  EXPECT_FALSE(accepts_pointer(right, 1, 1, 3840, y));
+  EXPECT_FALSE(accepts_pointer(right, 1, 1, x, 2160));
+  EXPECT_FALSE(accepts_pointer(right, 1, 1, -1, y));
+  EXPECT_FALSE(accepts_pointer(right, 1, 1, x, -1));
+  EXPECT_FALSE(accepts_pointer(right, 2, 1, x, y));
+  EXPECT_FALSE(accepts_pointer(right, 0, 0, x, y));
+  EXPECT_FALSE(accepts_pointer({}, 1, 1, x, y));
+}
+
+TEST(ViewportCropTest, SnapshotsEncodedGeometryAndInvalidatesPreviousMonitor) {
+  state_t state;
+  state.settings.enabled = true;
+  const auto first_id = state.begin_display();
+  EXPECT_EQ(state.pointer_frame().displayId, 0);
+  state.frame = track({}, state.settings, 3840, 1080, 2560, 1440, {{2550, 450}});
+  state.cursor = std::pair {2550, 450};
+  const auto snapshot = state.pointer_frame();
+  EXPECT_EQ(snapshot.displayId, first_id);
+  EXPECT_EQ(snapshot.x, 1280);
+  EXPECT_EQ(snapshot.width, 2560);
+  EXPECT_EQ(snapshot.height, 1080);
+  EXPECT_EQ(snapshot.cursorX, 2550);
+  EXPECT_EQ(snapshot.cursorY, 450);
+
+  std::array<std::uint8_t, SS_VIEWPORT_WIRE_SIZE> bytes {};
+  SsViewportEncode(bytes.data(), &snapshot);
+  EXPECT_EQ(bytes, (std::array<std::uint8_t, SS_VIEWPORT_WIRE_SIZE> {1, 0, 0, 0, 0, 15, 56, 4, 0, 5, 0, 0, 0, 10, 56, 4, 246, 9, 194, 1}));
+  const auto decoded = SsViewportDecode(bytes.data());
+  EXPECT_TRUE(SsViewportFrameValid(&decoded, 2560, 1440));
+
+  state.cursor = std::pair {3840, 0};
+  const auto unavailable = state.pointer_frame();
+  EXPECT_EQ(unavailable.cursorX, SS_VIEWPORT_CURSOR_UNKNOWN);
+  EXPECT_EQ(unavailable.cursorY, SS_VIEWPORT_CURSOR_UNKNOWN);
+  state.frame.source_width = UINT16_MAX + 1;
+  EXPECT_EQ(state.pointer_frame().displayId, 0);
+  const auto next_id = state.begin_display();
+  EXPECT_NE(first_id, next_id);
+  EXPECT_EQ(state.pointer_frame().displayId, 0);
+  EXPECT_FALSE(state.cursor.has_value());
+  EXPECT_EQ(snapshot.x, 1280);
+  state.display_id = UINT32_MAX;
+  EXPECT_EQ(state.begin_display(), 1);
+}
+
+TEST(ViewportCropTest, EncodedFramesKeepTheirOwnMetadataAcrossReorderingAndDisplayChanges) {
+  state_t state;
+  state.settings.enabled = true;
+  state.begin_display();
+  state.frame = track({}, state.settings, 3840, 2160, 2560, 1440, {{0, 0}});
+  frame_queue_t pending;
+  const auto first = state.pointer_frame();
+  pending.remember(10, first);
+  state.frame = track(state.frame, state.settings, 3840, 2160, 2560, 1440, {{3839, 2159}});
+  const auto second = state.pointer_frame();
+  pending.remember(11, second);
+  state.begin_display();
+  EXPECT_EQ(pending.take(11).x, 1280);
+  const auto old = pending.take(10);
+  EXPECT_EQ(old.displayId, first.displayId);
+  EXPECT_EQ(old.x, 0);
+  EXPECT_EQ(pending.take(10).displayId, 0);
+  EXPECT_EQ(pending.take(12).displayId, 0);
+  pending.remember(12, {});
+  EXPECT_EQ(pending.take(12).displayId, 0);
+  for (int index = 0; index < 130; ++index) {
+    pending.remember(index, second);
+  }
+  EXPECT_EQ(pending.take(0).displayId, 0);
+  EXPECT_EQ(pending.take(1).displayId, 0);
+  EXPECT_EQ(pending.take(2).displayId, second.displayId);
+  EXPECT_EQ(pending.take(129).y, 720);
 }

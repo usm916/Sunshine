@@ -1,3 +1,13 @@
+# 2026-12-01：Windowsカスタム版のGitHub共有
+
+最新のWindows追加機能は`usm916/Sunshine`の`codex/windows-viewport-pointer-20261201`、クライアントは`usm916/moonlight-qt`の`codex/host-folders`に公開する。[両側の共有状況](windows-custom-status-20261201.md)と[Windows検証記録](windows-validation-20261201.json)を入口にする。既定のmaster、統合用custom/main、macOS作業ブランチを今回の共有で書き換えない。
+
+- ホスト: 既存のQP診断・QP回復・低帯域・詳細領域等を維持し、参照`760025f5`からWindowsのクロップ絶対座標拡張を取り込んだ。対象44件を含む回帰402件成功。変更実行行151/176。対応Moonlightでの実配信は未実施、常用サービス本体は未差し替え。
+- クライアント: PCフォルダ、最終フォルダ復元、表示・アイコン修正、リモートデスクトップ時のローカルカーソル既定表示、独立プロセス接続を追加。2026-12-01に37テストとClipboard検査を再実行して成功した。ホストの新しいクロップ座標拡張には未対応。
+- 共通C: `ae67fe009386d536569fecc34ba156d581309b54`を両側で維持。個人設定・認証・ペアリング・ビルド生成物・生ログをGitへ追加しない。
+
+クライアント公開コミット: `e606e0a809616cf8f12c98ab26f73e1ed9f9777f`。詳細とビルド・更新方法は各ブランチのREADME.custom.mdを参照する。以下は過去の日付の履歴であり、この節より古い状況を現在の状態と取り違えない。
+
 # 2026-10-19：GitHub共有とMac開発の開始
 
 最新ソースは `usm916/Sunshine` と `usm916/moonlight-qt` の `custom/main` を共有元にする。[Mac開発引き継ぎ](mac-development.md) を最初に読み、[互換性記録](compatibility.json) のクライアントと共通ライブラリのコミットを確認する。[検証概要](validation-2026-10-19.json) はWindowsの結果であり、Macのビルド・接続は未確認。

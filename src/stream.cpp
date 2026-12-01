@@ -38,6 +38,7 @@ extern "C" {
 #include "platform/common.h"
 #include "process.h"
 #include "stream.h"
+#include "stream_viewport.h"
 #include "sync.h"
 #include "system_tray.h"
 #include "thread_safe.h"
@@ -164,7 +165,7 @@ namespace stream {
       return (uint8_t *) (this + 1);
     }
 
-    std::uint8_t headerType;  ///< Always 0x01 for short headers.
+    std::uint8_t headerType;  ///< Standard short header (0x01) or negotiated viewport extension.
 
     // Sunshine extension
     // Frame processing latency, in 1/10 ms units
@@ -1604,9 +1605,12 @@ namespace stream {
         std::copy(payload.end() - 16, payload.end(), std::begin(iv));
       }
 
-      // Clipboard input is accepted only through the authenticated GCM control path.
-      if (plaintext.size() >= sizeof(NV_INPUT_HEADER) && reinterpret_cast<const NV_INPUT_HEADER *>(plaintext.data())->magic == util::endian::little(SS_CLIPBOARD_TEXT_MAGIC)) {
-        return;
+      // Custom inputs require the authenticated modern control stream.
+      if (plaintext.size() >= sizeof(NV_INPUT_HEADER)) {
+        const auto magic = util::endian::little(reinterpret_cast<const NV_INPUT_HEADER *>(plaintext.data())->magic);
+        if (magic == SS_CLIPBOARD_TEXT_MAGIC || !viewport::accepts_input(session->config.viewport_pointer, false, magic)) {
+          return;
+        }
       }
       input::passthrough(session->input, std::move(plaintext));
     });
@@ -1681,6 +1685,9 @@ namespace stream {
       // IDX_INPUT_DATA callback will attempt to decrypt unencrypted data, therefore we need pass it directly
       if (type == packetTypes[IDX_INPUT_DATA]) {
         plaintext.erase(std::begin(plaintext), std::begin(plaintext) + 4);
+        if (plaintext.size() >= sizeof(NV_INPUT_HEADER) && !viewport::accepts_input(session->config.viewport_pointer, session->config.encryptionFlagsEnabled & SS_ENC_CONTROL_V2, util::endian::little(reinterpret_cast<const NV_INPUT_HEADER *>(plaintext.data())->magic))) {
+          return;
+        }
         input::passthrough(session->input, std::move(plaintext));
       } else {
         server->call(type, session, next_payload, true);
@@ -1922,6 +1929,74 @@ namespace stream {
   }
 
   /**
+   * @brief Serialized short video header with optional frame-matched viewport metadata.
+   */
+  struct video_frame_header_bytes_t {
+    std::array<std::uint8_t, sizeof(video_short_frame_header_t) + SS_VIEWPORT_WIRE_SIZE> bytes {};  ///< Wire bytes.
+    std::size_t size = 0;  ///< Bytes included in this frame.
+    std::uint16_t latency = 0;  ///< Frame processing latency in tenths of a millisecond.
+  };
+
+  /**
+   * @brief Construct the exact header prepended before FEC and video encryption.
+   * @param packet Encoded frame carrying its own crop snapshot.
+   * @param config Negotiated connection and video dimensions.
+   * @param payload_size Encoded bytes after parameter-set replacements.
+   * @return Standard or extended header, including the final shard payload length.
+   */
+  video_frame_header_bytes_t make_video_frame_header(video::packet_raw_t &packet, const config_t &config, std::size_t payload_size) {
+    video_short_frame_header_t frame_header = {};
+    const bool include_viewport = config.viewport_pointer &&
+                                  SsViewportFrameValid(&packet.viewport_frame, config.monitor.width, config.monitor.height);
+    const auto header_size = sizeof(frame_header) + (include_viewport ? SS_VIEWPORT_WIRE_SIZE : 0);
+    frame_header.headerType = include_viewport ? SS_VIEWPORT_HEADER_TYPE : 0x01;
+    frame_header.frameType = packet.is_idr()                     ? 2 :
+                             packet.after_ref_frame_invalidation ? 5 :
+                                                                   1;
+    frame_header.lastPayloadLen = (payload_size + header_size) % (config.packetsize - sizeof(NV_VIDEO_PACKET));
+    if (frame_header.lastPayloadLen == 0) {
+      frame_header.lastPayloadLen = config.packetsize - sizeof(NV_VIDEO_PACKET);
+    }
+
+    if (packet.frame_timestamp) {
+      auto duration_to_latency = [](const std::chrono::steady_clock::duration &duration) {
+        const auto duration_us = std::chrono::duration_cast<std::chrono::microseconds>(duration).count();
+        return (uint16_t) std::clamp<decltype(duration_us)>((duration_us + 50) / 100, 0, std::numeric_limits<uint16_t>::max());
+      };
+
+      uint16_t latency = duration_to_latency(std::chrono::steady_clock::now() - *packet.frame_timestamp);
+      frame_header.frame_processing_latency = latency;
+    } else {
+      frame_header.frame_processing_latency = 0;
+    }
+
+    video_frame_header_bytes_t result {};
+    result.size = header_size;
+    result.latency = frame_header.frame_processing_latency;
+    std::memcpy(result.bytes.data(), &frame_header, sizeof(frame_header));
+    if (include_viewport) {
+      SsViewportEncode(result.bytes.data() + sizeof(frame_header), &packet.viewport_frame);
+    }
+    return result;
+  }
+
+#ifdef SUNSHINE_TESTS
+  namespace testing {
+    /**
+     * @brief Expose production video header bytes without starting capture or networking.
+     * @param packet Frame under test.
+     * @param config Negotiated connection.
+     * @param payload_size Encoded payload byte count.
+     * @return Actual bytes that videoBroadcast prepends to this frame.
+     */
+    std::vector<std::uint8_t> video_frame_header(video::packet_raw_t &packet, const config_t &config, std::size_t payload_size) {
+      const auto header = make_video_frame_header(packet, config, payload_size);
+      return {header.bytes.begin(), header.bytes.begin() + header.size};
+    }
+  }  // namespace testing
+#endif
+
+  /**
    * @brief Run the broadcast video sender thread.
    *
    * @param sock Socket used to read or write the protocol message.
@@ -1979,27 +2054,9 @@ namespace stream {
         }
       }
 
-      video_short_frame_header_t frame_header = {};
-      frame_header.headerType = 0x01;  // Short header type
-      frame_header.frameType = packet->is_idr()                     ? 2 :
-                               packet->after_ref_frame_invalidation ? 5 :
-                                                                      1;
-      frame_header.lastPayloadLen = (payload.size() + sizeof(frame_header)) % (session->config.packetsize - sizeof(NV_VIDEO_PACKET));
-      if (frame_header.lastPayloadLen == 0) {
-        frame_header.lastPayloadLen = session->config.packetsize - sizeof(NV_VIDEO_PACKET);
-      }
-
+      const auto frame_header = make_video_frame_header(*packet, session->config, payload.size());
       if (packet->frame_timestamp) {
-        auto duration_to_latency = [](const std::chrono::steady_clock::duration &duration) {
-          const auto duration_us = std::chrono::duration_cast<std::chrono::microseconds>(duration).count();
-          return (uint16_t) std::clamp<decltype(duration_us)>((duration_us + 50) / 100, 0, std::numeric_limits<uint16_t>::max());
-        };
-
-        uint16_t latency = duration_to_latency(std::chrono::steady_clock::now() - *packet->frame_timestamp);
-        frame_header.frame_processing_latency = latency;
-        frame_processing_latency_logger.collect_and_log(latency / 10.);
-      } else {
-        frame_header.frame_processing_latency = 0;
+        frame_processing_latency_logger.collect_and_log(frame_header.latency / 10.);
       }
 
       auto fecPercentage = config::stream.fec_percentage;
@@ -2007,7 +2064,7 @@ namespace stream {
       // Insert space for packet headers
       auto blocksize = session->config.packetsize + MAX_RTP_HEADER_SIZE;
       auto payload_blocksize = blocksize - sizeof(video_packet_raw_t);
-      auto payload_new = concat_and_insert(sizeof(video_packet_raw_t), payload_blocksize, std::string_view {(char *) &frame_header, sizeof(frame_header)}, payload);
+      auto payload_new = concat_and_insert(sizeof(video_packet_raw_t), payload_blocksize, std::string_view {reinterpret_cast<const char *>(frame_header.bytes.data()), frame_header.size}, payload);
 
       payload = std::string_view {(char *) payload_new.data(), payload_new.size()};
 

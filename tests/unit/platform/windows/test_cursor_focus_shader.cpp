@@ -527,4 +527,35 @@ TEST_F(CursorFocusShaderTest, HystereticRecoveryRestoresTheSameStaticCapturePixe
   EXPECT_NE(coarse, original);
   EXPECT_EQ(original, source);
 }
+
+TEST(ViewportCropProductionConversionTest, FourKSectionsCarryMetadataFromTheirOwnConvertedPixels) {
+  using ::video::viewport::frame_t;
+  const std::array<frame_t, 4> regions {{
+    {0, 0, 2560, 1440, 3840, 2160, 2560, 1440, true},
+    {1280, 720, 2560, 1440, 3840, 2160, 2560, 1440, true},
+    {0, 720, 2560, 1440, 3840, 2160, 2560, 1440, true},
+    {1280, 0, 2560, 1440, 3840, 2160, 2560, 1440, true},
+  }};
+  for (const auto &pair : {std::pair {0, 1}, std::pair {2, 3}, std::pair {3, 2}, std::pair {1, 0}}) {
+    std::vector<SS_VIEWPORT_FRAME> metadata;
+    const auto pixels = platf::dxgi::testing::convert_viewport_frames(regions[pair.first], regions[pair.second], &metadata);
+    ASSERT_EQ(pixels.size(), 2560ULL * 1440 * 4 * 2);
+    ASSERT_EQ(metadata.size(), 2);
+    for (int index = 0; index < 2; ++index) {
+      const auto &frame = regions[index == 0 ? pair.first : pair.second];
+      const auto &wire = metadata[index];
+      EXPECT_NE(wire.displayId, 0);
+      EXPECT_EQ(wire.x, frame.x);
+      EXPECT_EQ(wire.y, frame.y);
+      EXPECT_EQ(wire.sourceWidth, 3840);
+      EXPECT_EQ(wire.sourceHeight, 2160);
+      EXPECT_TRUE(SsViewportFrameValid(&wire, 2560, 1440));
+      for (const auto &point : {std::pair {0, 0}, std::pair {1277, 711}, std::pair {2559, 1439}}) {
+        const float expected = 16 + 219.0f * static_cast<std::uint8_t>(frame.x + point.first + frame.y + point.second) / 255;
+        EXPECT_NEAR(pixels[((index * 1440ULL + point.second) * 2560 + point.first) * 4 + 2], expected, 1.01f);
+      }
+    }
+  }
+}
+
 #endif

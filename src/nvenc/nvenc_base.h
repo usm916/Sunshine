@@ -144,6 +144,8 @@ namespace NVENC_NAMESPACE {
       NV_ENC_BUFFER_FORMAT buffer_format = NV_ENC_BUFFER_FORMAT_UNDEFINED;
       uint32_t ref_frames_in_dpb = 0;
       bool rfi = false;
+      int video_format = 0;  ///< Sunshine codec identifier: 0 H.264, 1 HEVC, 2 AV1.
+      std::uint64_t diagnostic_id = 0;  ///< Encoder-instance counter within the selected SDK.
     } encoder_params;  ///< Current encoder dimensions, pixel format, and reference-frame settings.
 
     std::string last_nvenc_error_string;  ///< Last NVENC error string.
@@ -348,6 +350,7 @@ namespace NVENC_NAMESPACE {
     bitrate_reconfigure_state_t bitrate_reconfigure_state_;  ///< Cached last-success state for atomic bitrate updates.
 
     struct {
+      ::nvenc::quality_diagnostics::window_t quality_window;  ///< One-second metadata-only quality summaries.
       uint64_t last_encoded_frame_index = 0;
       bool rfi_needs_confirmation = false;
       std::pair<uint64_t, uint64_t> last_rfi_range;

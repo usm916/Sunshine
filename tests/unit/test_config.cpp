@@ -364,3 +364,42 @@ TEST_F(ConfigPersistenceTest, ViewportCropParsesAndRejectsInvalidDeadzoneBounds)
   EXPECT_EQ(config::video.viewport_crop.deadzone_width, 0);
   EXPECT_EQ(config::video.viewport_crop.deadzone_height, 0);
 }
+
+TEST(ConfigDefaultsTest, QpFocusHasConservativeH264HevcDefaults) {
+  EXPECT_TRUE(config::video.cursor_focus.qp_enabled);
+  EXPECT_EQ(config::video.cursor_focus.qp_enter, 40);
+  EXPECT_EQ(config::video.cursor_focus.qp_exit, 32);
+  EXPECT_EQ(config::video.cursor_focus.qp_background_scale, 2);
+}
+
+TEST_F(ConfigPersistenceTest, ValidatesQpThresholdsAsAnOrderedPairAndBoundsTheCellSize) {
+  const auto apps_file = config_file().parent_path() / "sunshine_test_config_apps.json";
+  ASSERT_EQ(file_handler::write_file(apps_file.string().c_str(), "{}"), 0);
+  config::stream.file_apps = apps_file.string();
+  const auto original = config::video.cursor_focus;
+  auto restore = util::fail_guard([&]() {
+    config::video.cursor_focus = original;
+  });
+  config::apply_config_for_test("cursor_focus_qp = disabled\ncursor_focus_qp_enter = 42\ncursor_focus_qp_exit = 30\ncursor_focus_qp_background_scale = 4\n");
+  EXPECT_FALSE(config::video.cursor_focus.qp_enabled);
+  EXPECT_EQ(config::video.cursor_focus.qp_enter, 42);
+  EXPECT_EQ(config::video.cursor_focus.qp_exit, 30);
+  EXPECT_EQ(config::video.cursor_focus.qp_background_scale, 4);
+  config::apply_config_for_test("cursor_focus_qp = enabled\ncursor_focus_qp_enter = 30\ncursor_focus_qp_exit = 30\ncursor_focus_qp_background_scale = 1\n");
+  EXPECT_TRUE(config::video.cursor_focus.qp_enabled);
+  EXPECT_EQ(config::video.cursor_focus.qp_enter, 42);
+  EXPECT_EQ(config::video.cursor_focus.qp_exit, 30);
+  EXPECT_EQ(config::video.cursor_focus.qp_background_scale, 4);
+  config::apply_config_for_test("cursor_focus_qp_enter = 52\ncursor_focus_qp_exit = -1\ncursor_focus_qp_background_scale = 17\n");
+  EXPECT_EQ(config::video.cursor_focus.qp_enter, 42);
+  EXPECT_EQ(config::video.cursor_focus.qp_exit, 30);
+  EXPECT_EQ(config::video.cursor_focus.qp_background_scale, 4);
+  config::apply_config_for_test("cursor_focus_qp_enter = 51\ncursor_focus_qp_exit = 50\ncursor_focus_qp_background_scale = 16\n");
+  EXPECT_EQ(config::video.cursor_focus.qp_enter, 51);
+  EXPECT_EQ(config::video.cursor_focus.qp_exit, 50);
+  EXPECT_EQ(config::video.cursor_focus.qp_background_scale, 16);
+  config::apply_config_for_test("cursor_focus_qp_enter = 1\ncursor_focus_qp_exit = 0\ncursor_focus_qp_background_scale = 2\n");
+  EXPECT_EQ(config::video.cursor_focus.qp_enter, 1);
+  EXPECT_EQ(config::video.cursor_focus.qp_exit, 0);
+  EXPECT_EQ(config::video.cursor_focus.qp_background_scale, 2);
+}

@@ -27,6 +27,10 @@ namespace video::cursor_focus {
     int background_loop_frames = 0;  ///< Session-only sweep length in converted frames; zero uses milliseconds.
     bool follow_text = true;  ///< Prefer an available text caret after keyboard activity.
     int mouse_move_threshold = 6;  ///< Physical mouse displacement that returns focus from caret to mouse.
+    bool qp_enabled = true;  ///< Allow sustained high-QP focus when the master feature is enabled.
+    int qp_enter = 40;  ///< H.264/HEVC frame-average QP that starts the two-second trigger.
+    int qp_exit = 32;  ///< Maximum QP sustained for three unfiltered seconds before release.
+    int qp_background_scale = 2;  ///< Live coarse-background cell size while QP focus is active.
   };
 
   /**

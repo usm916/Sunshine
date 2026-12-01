@@ -3,7 +3,7 @@
   "phase": "implementation",
   "host_upstream_base": "bd0cdfd2eb7d638dfa6014ba4e90bfc88fc52371",
   "client_repository": "https://github.com/usm916/moonlight-qt.git",
-  "client_commit": "f4337f86b91ddac9d6fd2a83d5d47bfae74751d7",
+  "client_commit": "e606e0a809616cf8f12c98ab26f73e1ed9f9777f",
   "common_repository": "https://github.com/usm916/moonlight-common-c.git",
   "common_commit": "ae67fe009386d536569fecc34ba156d581309b54",
   "common_code_base": "f900dd4767759c7b9d0e93bcea666b55c69ea62f",
@@ -26,10 +26,10 @@
     "compiler": "GCC 16.2.0 UCRT64",
     "ffmpeg_tag": "v2026.1004.34232"
   },
-  "client_branch": "custom/main",
+  "client_branch": "codex/host-folders",
   "development_guide": "docs/custom/mac-development.md",
-  "last_reviewed": "2026-10-19",
-  "native_tests_passed": 426,
+  "last_reviewed": "2026-12-01",
+  "native_tests_passed": 402,
   "web_tests_passed": 72,
   "macos_build_status": "not_run",
   "macos_end_to_end_status": "not_run",
@@ -37,5 +37,23 @@
   "windows_recovery_loopback_status": "passed_same_connection_coarse_enabled_then_disabled",
   "actual_wan_recovery_v2_status": "not_run",
   "low_bandwidth_input_loss_root_cause": "unconfirmed",
-  "clipboard_tests_note": "The original clipboard_tests entries are historical. This snapshot reruns 426 selected native tests and 72 Web tests; Mac clipboard and cross-device clipboard round trips remain unverified."
+  "clipboard_tests_note": "The clipboard_tests entries are historical. On 2026-12-01 the fixed common-C clipboard protocol test and 402 selected native tests passed; the Web UI built, but Web tests were not rerun. Mac and cross-device clipboard validation remain separate.",
+  "publication_branch": "codex/windows-viewport-pointer-20261201",
+  "publication_summary": "docs/custom/windows-custom-status-20261201.md",
+  "windows_verified_build_date": "2026-12-01",
+  "windows_verified_build_sha256": "f64e04b7b73bd06992d7a7252c37be0f38151fa613ec24d817b454b6a78fd52a",
+  "windows_host_runtime_hash_recorded_date": "2026-10-19",
+  "production_service_deployment": "not_replaced_by_viewport_task",
+  "web_tests_status": "historical_72_passed_not_rerun_for_20261201",
+  "native_tests_note": "402 selected Windows regression tests include 44 viewport/input/protocol/D3D11 tests. No failures or skips.",
+  "viewport_pointer": {
+    "protocol_version": 1,
+    "source_commit": "760025f5053709ffc74da7ba1a789c4c55519be0",
+    "host_status": "implemented_windows_verified_unit_and_d3d11",
+    "client_status": "not_implemented_moonlight_qt",
+    "targeted_tests_passed": 44,
+    "changed_executable_lines_covered": 151,
+    "changed_executable_lines_total": 176,
+    "real_stream_validation": "not_run_no_compatible_available_client"
+  }
 }

@@ -1758,6 +1758,16 @@ namespace config {
     int_between_f(vars, "viewport_crop_monitor_switch_delay", video.viewport_crop.monitor_switch_delay, {100, 5000});
     bool_f(vars, "cursor_focus", video.cursor_focus.enabled);
     bool_f(vars, "cursor_focus_auto", video.cursor_focus.automatic);
+    bool_f(vars, "cursor_focus_qp", video.cursor_focus.qp_enabled);
+    auto qp_enter = video.cursor_focus.qp_enter;
+    auto qp_exit = video.cursor_focus.qp_exit;
+    int_between_f(vars, "cursor_focus_qp_enter", qp_enter, {1, 51});
+    int_between_f(vars, "cursor_focus_qp_exit", qp_exit, {0, 50});
+    if (qp_exit < qp_enter) {
+      video.cursor_focus.qp_enter = qp_enter;
+      video.cursor_focus.qp_exit = qp_exit;
+    }
+    int_between_f(vars, "cursor_focus_qp_background_scale", video.cursor_focus.qp_background_scale, {2, 16});
     bool_f(vars, "cursor_focus_follow_text", video.cursor_focus.follow_text);
     int_between_f(vars, "cursor_focus_mouse_move_threshold", video.cursor_focus.mouse_move_threshold, {1, 100});
     int_between_f(vars, "cursor_focus_radius", video.cursor_focus.radius, {32, 1024});

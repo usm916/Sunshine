@@ -626,6 +626,7 @@ namespace platf::dxgi {
 
         if (viewport_crop) {
           viewport_crop->frame = crop;
+          viewport_crop->cursor = cursor_known ? std::optional<std::pair<int, int>> {{cursor.x - left, cursor.y - top}} : std::nullopt;
         }
 
         // Release encoder mutex to allow capture code to reuse this image
@@ -2375,7 +2376,7 @@ namespace platf::dxgi {
       }
     };
 
-    std::vector<std::uint8_t> convert_viewport_frames(const ::video::viewport::frame_t &first, const ::video::viewport::frame_t &second) {
+    std::vector<std::uint8_t> convert_viewport_frames(const ::video::viewport::frame_t &first, const ::video::viewport::frame_t &second, std::vector<SS_VIEWPORT_FRAME> *metadata) {
       if (dxgi::init() != 0) {
         return {};
       }
@@ -2410,6 +2411,7 @@ namespace platf::dxgi {
       base.focus_settings.follow_text = false;
       base.viewport_crop = std::make_shared<::video::viewport::state_t>();
       base.viewport_crop->settings.enabled = true;
+      base.viewport_crop->begin_display();
       base.viewport_crop->frame = first;
       base.viewport_crop->contacts.insert(1);
       D3D11_TEXTURE2D_DESC desc {
@@ -2460,6 +2462,9 @@ namespace platf::dxgi {
         base.viewport_crop->frame = frame;
         if (base.convert(captured) != 0) {
           return {};
+        }
+        if (metadata) {
+          metadata->push_back(base.viewport_crop->pointer_frame());
         }
         base.device_ctx->CopyResource(staging.get(), output.get());
         D3D11_MAPPED_SUBRESOURCE mapped {};

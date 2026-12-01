@@ -8,6 +8,7 @@
 // standard includes
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -676,6 +677,10 @@ namespace NVENC_NAMESPACE {
     log_created_encoder(init_params, enc_config, config, client_config, buffer_format);
 
     encoder_state = {};
+    encoder_state.quality_window.reset(::nvenc::quality_diagnostics::window_t::clock_t::now());
+    static std::atomic<std::uint64_t> next_diagnostic_id {0};
+    encoder_params.diagnostic_id = ++next_diagnostic_id;
+    encoder_params.video_format = client_config.videoFormat;
     fail_guard.disable();
     return true;
   }
@@ -821,6 +826,23 @@ namespace NVENC_NAMESPACE {
 
     if (nvenc_failed(nvenc->nvEncUnlockBitstream(encoder, lock_bitstream.outputBitstream))) {
       BOOST_LOG(error) << "NvEnc: NvEncUnlockBitstream() failed: " << last_nvenc_error_string;
+    }
+
+    if (const auto quality = encoder_state.quality_window.observe(::nvenc::quality_diagnostics::window_t::clock_t::now(), lock_bitstream.outputTimeStamp, lock_bitstream.frameAvgQP, lock_bitstream.bitstreamSizeInBytes, encoded_frame.idr, bitrate_reconfigure_state_.diagnostic_rate())) {
+      encoded_frame.quality = quality;
+      BOOST_LOG(info) << "encoder_quality sdk=" << NVENC_SDK_VERSION << " encoder_id=" << encoder_params.diagnostic_id
+                      << " codec_id=" << encoder_params.video_format << " width=" << encoder_params.width << " height=" << encoder_params.height
+                      << " first_frame=" << quality->first_frame << " last_frame=" << quality->last_frame
+                      << " window_ms=" << quality->elapsed_ms << " frames=" << quality->all.frames
+                      << " encoded_bytes=" << quality->all.bytes << " max_frame_bytes=" << quality->all.max_frame_bytes
+                      << " qp_samples=" << quality->all.qp_samples << " qp_mean=" << quality->all.mean_qp()
+                      << " qp_min=" << quality->all.qp_min << " qp_max=" << quality->all.qp_max
+                      << " idr_frames=" << quality->idr.frames << " idr_qp_mean=" << quality->idr.mean_qp()
+                      << " non_idr_frames=" << quality->non_idr.frames << " non_idr_qp_mean=" << quality->non_idr.mean_qp()
+                      << " target_kbps_first=" << quality->first_rate.target_kbps << " target_kbps=" << quality->last_rate.target_kbps
+                      << " fps_num_first=" << quality->first_rate.fps_num << " fps_den_first=" << quality->first_rate.fps_den
+                      << " fps_num=" << quality->last_rate.fps_num << " fps_den=" << quality->last_rate.fps_den
+                      << " mixed_profile=" << quality->mixed_profile;
     }
 
     encoder_state.frame_size_logger.collect_and_log(encoded_frame.data.size() / 1000.);

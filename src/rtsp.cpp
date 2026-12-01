@@ -29,6 +29,7 @@ extern "C" {
 #include "network.h"
 #include "rtsp.h"
 #include "stream.h"
+#include "stream_viewport.h"
 #include "sync.h"
 #include "video.h"
 
@@ -927,6 +928,12 @@ namespace rtsp_stream {
     // Tell the client about our supported features
     ss << "a=x-ss-general.featureFlags:" << (uint32_t) platf::get_capabilities() << std::endl;
 
+#if defined(_WIN32)
+    if (config::video.viewport_crop.enabled) {
+      ss << "a=" SS_VIEWPORT_HOST_ATTRIBUTE ":1"sv << std::endl;
+    }
+#endif
+
     // Always request new control stream encryption if the client supports it
     uint32_t encryption_flags_supported = SS_ENC_CONTROL_V2 | SS_ENC_AUDIO;
     uint32_t encryption_flags_requested = SS_ENC_CONTROL_V2;
@@ -1210,6 +1217,11 @@ namespace rtsp_stream {
       respond(sock, session, &option, 400, "BAD REQUEST", req->sequenceNumber, {});
       return;
     }
+
+#if defined(_WIN32)
+    const auto viewport_pointer = args.find(SS_VIEWPORT_CLIENT_ATTRIBUTE);
+    config.viewport_pointer = stream::viewport::negotiate(config::video.viewport_crop.enabled, config.controlProtocolType, config.encryptionFlagsEnabled & SS_ENC_CONTROL_V2, viewport_pointer != args.end() ? viewport_pointer->second : ""sv);
+#endif
 
     // When using stereo audio, the audio quality is (strangely) indicated by whether the Host field
     // in the RTSP message matches a local interface's IP address. Fortunately, Moonlight always sends

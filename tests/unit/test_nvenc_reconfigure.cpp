@@ -261,3 +261,34 @@ TEST(NvencBitrateReconfigureTest, ChangesFrameRateAtomicallyWithoutResetOrForced
   EXPECT_EQ(state.reconfigure(25'000, {}, 5).status, video::bitrate_reconfigure_status_e::unchanged);
 }
 #endif
+
+#ifdef _WIN32
+TEST(NvencBitrateReconfigureTest, DiagnosticContextIncludesOnlyAcceptedRateChanges) {
+  nvenc_1300::bitrate_reconfigure_state_t state;
+  using rate_t = nvenc::quality_diagnostics::rate_t;
+  EXPECT_EQ(state.diagnostic_rate(), (rate_t {}));
+  nvenc_reconfigure_fixture_t fixture;
+  fixture.init_params.frameRateNum = 30000;
+  fixture.init_params.frameRateDen = 1001;
+  state.initialize(true, fixture.init_params, fixture.encode_config);
+  EXPECT_EQ(state.diagnostic_rate(), (rate_t {25000, 30000, 1001}));
+  EXPECT_EQ(state.reconfigure(2000, [](auto *) {
+                   return NV_ENC_ERR_GENERIC;
+                 },
+                              5)
+              .status,
+            video::bitrate_reconfigure_status_e::failed);
+  EXPECT_EQ(state.diagnostic_rate(), (rate_t {25000, 30000, 1001}));
+  EXPECT_EQ(state.reconfigure(2000, [](auto *) {
+                   return NV_ENC_SUCCESS;
+                 },
+                              5)
+              .status,
+            video::bitrate_reconfigure_status_e::applied);
+  EXPECT_EQ(state.diagnostic_rate(), (rate_t {2000, 5, 1}));
+  EXPECT_EQ(state.reconfigure(2000, {}, 5).status, video::bitrate_reconfigure_status_e::unchanged);
+  EXPECT_EQ(state.diagnostic_rate(), (rate_t {2000, 5, 1}));
+  state.reset();
+  EXPECT_EQ(state.diagnostic_rate(), (rate_t {}));
+}
+#endif

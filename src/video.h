@@ -80,7 +80,7 @@ namespace video {
     int dynamicRange;  ///< Encoding color depth: 0 = 8-bit, 1 = 10-bit.
     int chromaSamplingType;  ///< Chroma sampling type: 0 = 4:2:0, 1 = 4:4:4.
     int enableIntraRefresh;  ///< Intra refresh setting: 0 = disabled, 1 = enabled.
-    std::shared_ptr<viewport::state_t> viewport_crop;  ///< Per-session crop shared with input and D3D conversion.
+    std::shared_ptr<viewport::state_t> viewport_crop;  ///< Per-session crop shared by conversion and absolute input.
     cursor_focus::settings_t cursor_focus {};  ///< Encoder-thread focus state for this connection.
     low_bandwidth::settings_t low_bandwidth {};  ///< Immutable low-rate limits.
     low_bandwidth::profile_t low_profile {};  ///< Encoder-thread active low-rate profile.
@@ -501,6 +501,14 @@ namespace video {
     virtual void set_cursor_focus(const cursor_focus::settings_t &settings) {}
 
     /**
+     * @brief Keep the last capture available for dynamic focus changes on static desktops.
+     * @return True when per-frame conversion can change a session's focus policy.
+     */
+    virtual bool needs_cursor_focus_refresh() const {
+      return false;
+    }
+
+    /**
      * @brief Reconfigure the encoder bitrate without replacing the active session.
      *
      * @param target_kbps Requested encoder target in kilobits per second.
@@ -645,6 +653,7 @@ namespace video {
     void *channel_data = nullptr;  ///< Platform or protocol state carried with this packet.
     bool after_ref_frame_invalidation = false;  ///< Whether the frame follows reference-frame invalidation.
     std::optional<std::chrono::steady_clock::time_point> frame_timestamp;  ///< Capture timestamp associated with the frame.
+    SS_VIEWPORT_FRAME viewport_frame {};  ///< Crop geometry associated with this encoded frame.
   };
 
   /**
